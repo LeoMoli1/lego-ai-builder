@@ -3,11 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; name: string; color: string; quantity: number }
 const KEY = 'lego-ai-builder-inventory-v1'
-const starter: Part[] = [
-  { id: 'p1', name: 'Mattoncino 2×4', color: 'Rosso', quantity: 12 },
-  { id: 'p2', name: 'Mattoncino 2×2', color: 'Blu', quantity: 8 },
-  { id: 'p3', name: 'Piastra 2×4', color: 'Grigio', quantity: 6 },
-]
+const starter: Part[] = []
 const nav: { id: Tab; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: '⌂' }, { id: 'scanner', label: 'Scanner', icon: '▣' },
   { id: 'inventory', label: 'Pezzi', icon: '▦' }, { id: 'builds', label: 'Crea', icon: '◇' },
@@ -25,6 +21,7 @@ export default function App() {
   const [pieceColor, setPieceColor] = useState('Rosso')
   const [pieceQty, setPieceQty] = useState('1')
   const [category, setCategory] = useState('Tutte')
+  const [inventorySearch, setInventorySearch] = useState('')
   const [notice, setNotice] = useState('La base dell’app è pronta. Il riconoscimento automatico sarà attivato dopo l’integrazione del modello di visione.')
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(parts)) }, [parts])
@@ -44,7 +41,15 @@ export default function App() {
     })
     setPieceQty('1'); setNotice('Pezzi aggiunti all’inventario locale.')
   }
+  function changeQuantity(id: string, delta: number) {
+    setParts(prev => prev.map(p => p.id === id ? { ...p, quantity: Math.max(0, p.quantity + delta) } : p).filter(p => p.quantity > 0))
+  }
   function removePart(id: string) { setParts(prev => prev.filter(p => p.id !== id)) }
+  const visibleParts = parts.filter(p => (p.name + ' ' + p.color).toLowerCase().includes(inventorySearch.toLowerCase()))
+  function exportInventory() {
+    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), parts }, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'lego-ai-builder-inventario.json'; a.click(); URL.revokeObjectURL(url)
+  }
   return <div className="app-shell">
     <header className="topbar"><div className="brand"><div className="brand-mark">L</div><div><div className="brand-name">LEGO AI BUILDER</div><div className="brand-sub">Il tuo laboratorio creativo</div></div></div><span className="offline-pill"><i/> Locale</span></header>
     <main className="content">
@@ -70,8 +75,10 @@ export default function App() {
           <label>Colore<select value={pieceColor} onChange={e => setPieceColor(e.target.value)}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(c => <option key={c}>{c}</option>)}</select></label>
           <label>Quantità<input type="number" min="1" max="999" value={pieceQty} onChange={e => setPieceQty(e.target.value)}/></label><button className="primary full" onClick={addPart}>Aggiungi all’inventario +</button></div>
         <div className="section-head"><h2>Pezzi registrati</h2><span className="muted">{parts.length} voci</span></div>
-        <div className="part-list">{parts.map(p => <div className="part-row" key={p.id}><div className={`swatch ${p.color.toLowerCase()}`}/><div className="part-info"><b>{p.name}</b><small>{p.color}</small></div><strong>×{p.quantity}</strong><button className="remove" aria-label={`Rimuovi ${p.name}`} onClick={() => removePart(p.id)}>×</button></div>)}</div>
-        {parts.length === 0 && <div className="empty">Ancora nessun pezzo. Aggiungi la prima tipologia qui sopra.</div>}
+        <input className="inventory-search" aria-label="Cerca nell’inventario" placeholder="Cerca per tipo o colore…" value={inventorySearch} onChange={e => setInventorySearch(e.target.value)}/>
+        {parts.length > 0 && <button className="export-button" onClick={exportInventory}>Esporta inventario JSON ↓</button>}
+        <div className="part-list">{visibleParts.map(p => <div className="part-row" key={p.id}><div className={`swatch ${p.color.toLowerCase()}`}/><div className="part-info"><b>{p.name}</b><small>{p.color}</small></div><div className="quantity-control"><button aria-label={`Diminuisci ${p.name}`} onClick={() => changeQuantity(p.id, -1)}>−</button><strong>{p.quantity}</strong><button aria-label={`Aumenta ${p.name}`} onClick={() => changeQuantity(p.id, 1)}>+</button></div><button className="remove" aria-label={`Rimuovi ${p.name}`} onClick={() => removePart(p.id)}>×</button></div>)}</div>
+        {visibleParts.length === 0 && <div className="empty">{parts.length === 0 ? 'Inventario vuoto. Aggiungi la prima tipologia qui sopra.' : 'Nessun pezzo corrisponde alla ricerca.'}</div>}
       </section>}
       {tab === 'builds' && <section className="page"><div className="eyebrow">MOTORE DI COSTRUZIONE</div><h1>Che cosa <span>creiamo?</span></h1><p className="lead">Qui definiremo le preferenze per le future proposte del generatore geometrico.</p>
         <div className="panel"><h3>Categoria</h3><div className="choice-grid">{['Tutte','Veicoli','Robot','Edifici','Astronavi','Oggetti'].map(c => <button key={c} className={category===c?'choice active':'choice'} onClick={() => setCategory(c)}>{c}</button>)}</div>
