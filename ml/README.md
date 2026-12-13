@@ -38,7 +38,7 @@ python -m pip install -r ml/requirements.txt
 python ml/train_classifier.py --data data/lego-classification --epochs 30 --batch-size 32
 ```
 
-The script automatically selects CUDA, Apple Silicon MPS, or CPU. It writes the best validation checkpoint, class mapping and test metrics to `ml/runs/lego-mobilenet-v1/`. Training from scratch may take a long time on CPU; a GPU is recommended for the full 431-class dataset.
+The script automatically selects CUDA, Apple Silicon MPS, or CPU. It writes the best validation checkpoint, class mapping and test metrics to `ml/runs/lego-mobilenet-v1/`. Training from scratch may take a long time on CPU; a GPU is recommended for the full 447-class dataset.
 
 ## Export for browser inference
 
@@ -77,3 +77,15 @@ python ml/prepare_classification.py --source /path/to/extracted/archive --source
 ```
 
 The script performs exact-file SHA256 de-duplication, keeps classes with at least three images, and creates deterministic stratified train/validation/test folders. It does not claim to detect perceptual duplicates or separate capture sessions. Inspect `manifest.json` and the resulting split before training. Do not mix renders into the real-photo test split.
+
+
+## Train the one-class detector
+
+The detector is a separate Faster R-CNN MobileNetV3-FPN model. It locates LEGO pieces but does not identify their part IDs. First prepare the VOC annotations:
+
+```bash
+python ml/prepare_voc.py --source /path/to/tagged-photos --output data/lego-detection
+python ml/train_detector.py --data data/lego-detection --epochs 20 --batch-size 2
+```
+
+The detector training script reports precision, recall and F1 at a configurable confidence and IoU threshold. It is a baseline implementation; inspect annotations and test on a genuinely independent set of real photographs. The detector checkpoint is a PyTorch model and is not yet integrated into browser inference.
