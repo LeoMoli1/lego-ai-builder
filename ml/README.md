@@ -109,10 +109,10 @@ The detector is a separate Faster R-CNN MobileNetV3-FPN model. It locates LEGO p
 
 ```bash
 python ml/prepare_voc.py --source /path/to/tagged-photos --output data/lego-detection
-python ml/train_detector.py --data data/lego-detection --epochs 20 --batch-size 2
+python ml/train_detector.py --data data/lego-detection --epochs 20 --batch-size 2 --pretrained --freeze-backbone-epochs 2
 ```
 
-The detector training script reports precision, recall and F1 at a configurable confidence and IoU threshold. It is a baseline implementation; inspect annotations and test on a genuinely independent set of real photographs. The detector checkpoint is a PyTorch model and is not yet integrated into browser inference.
+The detector can initialize from COCO-pretrained Faster R-CNN weights with `--pretrained`; `--freeze-backbone-epochs 2` optionally freezes the feature backbone during the first two epochs. The training script reports precision, recall and F1 at a configurable confidence and IoU threshold. These fixed-threshold metrics are not COCO mAP. Inspect annotations and test on a genuinely independent set of real photographs. The detector checkpoint is a PyTorch model and is not yet integrated into browser inference.
 
 
 ## Google Colab GPU workflow
