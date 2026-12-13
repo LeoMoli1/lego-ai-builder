@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { PART_CATALOG } from './data/partsCatalog'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
-type Part = { id: string; name: string; color: string; quantity: number }
+type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
 const KEY = 'lego-ai-builder-inventory-v1'
 const starter: Part[] = []
 const nav: { id: Tab; label: string; icon: string }[] = [
@@ -17,7 +18,7 @@ export default function App() {
   const [parts, setParts] = useState<Part[]>(readParts)
   const [photo, setPhoto] = useState<string | null>(null)
   const [photoName, setPhotoName] = useState('')
-  const [pieceName, setPieceName] = useState('Mattoncino 2×4')
+  const [pieceName, setPieceName] = useState(PART_CATALOG[0].name)
   const [pieceColor, setPieceColor] = useState('Rosso')
   const [pieceQty, setPieceQty] = useState('1')
   const [category, setCategory] = useState('Tutte')
@@ -35,9 +36,10 @@ export default function App() {
   function addPart() {
     const qty = Math.max(1, Math.min(999, Number(pieceQty) || 1))
     setParts(prev => {
-      const found = prev.find(p => p.name === pieceName && p.color === pieceColor)
+      const catalogPart = PART_CATALOG.find(item => item.name === pieceName) ?? PART_CATALOG[0]
+      const found = prev.find(p => (p.catalogId === catalogPart.id || (!p.catalogId && p.name === pieceName)) && p.color === pieceColor)
       return found ? prev.map(p => p.id === found.id ? { ...p, quantity: p.quantity + qty } : p)
-        : [...prev, { id: crypto.randomUUID(), name: pieceName, color: pieceColor, quantity: qty }]
+        : [...prev, { id: crypto.randomUUID(), catalogId: catalogPart.id, name: pieceName, color: pieceColor, quantity: qty }]
     })
     setPieceQty('1'); setNotice('Pezzi aggiunti all’inventario locale.')
   }
@@ -69,9 +71,10 @@ export default function App() {
         {photoName && <div className="file-name">Immagine: {photoName}</div>}
         <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="tip"><b>Consiglio per una buona foto</b><p>Usa uno sfondo uniforme, luce diffusa e lascia spazio tra i pezzi. Evita sovrapposizioni e ombre forti.</p></div>
       </section>}
-      {tab === 'inventory' && <section className="page"><div className="eyebrow">COLLEZIONE PERSONALE</div><h1>Il tuo <span>inventario.</span></h1><p className="lead">I dati sono salvati sul dispositivo. Puoi registrare manualmente i pezzi e correggere l’inventario.</p>
+      {tab === 'inventory' && <section className="page"><div className="eyebrow">COLLEZIONE PERSONALE</div><h1>Il tuo <span>inventario.</span></h1><p className="lead">I dati sono salvati sul dispositivo. Puoi registrare manualmente i pezzi usando il primo catalogo geometrico locale.</p>
         <div className="inventory-summary"><strong>{total}</strong><span>pezzi totali</span><strong>{parts.length}</strong><span>tipologie</span></div>
-        <div className="panel"><h3>Aggiungi una tipologia</h3><label>Tipo di pezzo<select value={pieceName} onChange={e => setPieceName(e.target.value)}>{['Mattoncino 2×4','Mattoncino 2×2','Mattoncino 1×2','Piastra 2×4','Piastra 2×2','Mattoncino inclinato','Mattoncino forato','Altro / da identificare'].map(x => <option key={x}>{x}</option>)}</select></label>
+        <div className="panel"><h3>Aggiungi una tipologia</h3><label>Tipo di pezzo<select value={pieceName} onChange={e => setPieceName(e.target.value)}>{PART_CATALOG.map(item => <option key={item.id} value={item.name}>{item.name} · {item.widthStuds}×{item.lengthStuds}</option>)}</select></label>
+          <div className="catalog-meta">{PART_CATALOG.find(item => item.name === pieceName)?.description} · {PART_CATALOG.find(item => item.name === pieceName)?.heightPlates} plate di altezza · Catalogo iniziale: {PART_CATALOG.length} forme</div>
           <label>Colore<select value={pieceColor} onChange={e => setPieceColor(e.target.value)}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(c => <option key={c}>{c}</option>)}</select></label>
           <label>Quantità<input type="number" min="1" max="999" value={pieceQty} onChange={e => setPieceQty(e.target.value)}/></label><button className="primary full" onClick={addPart}>Aggiungi all’inventario +</button></div>
         <div className="section-head"><h2>Pezzi registrati</h2><span className="muted">{parts.length} voci</span></div>
@@ -88,6 +91,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.1.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.3.0</footer>
   </div>
 }
