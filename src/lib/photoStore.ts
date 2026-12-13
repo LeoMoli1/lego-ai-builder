@@ -21,6 +21,8 @@ export type SavedRegionAnnotation = {
   suggestedColor: string
   colorConfidence: number
   shapeConfidence: number
+  modelLabel?: string
+  modelConfidence?: number
 }
 
 const DB_NAME = 'lego-ai-builder-db'
