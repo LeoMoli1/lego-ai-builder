@@ -1,7 +1,7 @@
 name: Publish trained LEGO model
 on:
   workflow_run:
-    workflows: ["Train LEGO baseline from public dataset"]
+    workflows: ["Train LEGO baseline from public dataset", "Train LEGO classifier on real photos"]
     types: [completed]
     branches: [main]
   push:
@@ -12,6 +12,7 @@ on:
       - "src/lib/legoModel.ts"
       - "package.json"
       - "public/sw.js"
+      - "scripts/smoke-test-onnx.mjs"
   workflow_dispatch:
 
 permissions:
@@ -31,7 +32,7 @@ jobs:
       - name: Download model artifact from training run
         uses: actions/download-artifact@v4
         with:
-          name: lego-hf-baseline
+          name: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Train LEGO classifier on real photos' && 'lego-real-photo-baseline' || 'lego-hf-baseline' }}
           run-id: ${{ github.event.workflow_run.id || '49150895041' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
