@@ -1,0 +1,65 @@
+name: Publish trained LEGO model
+on:
+  workflow_run:
+    workflows: ["Train LEGO baseline from public dataset"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+
+      - name: Download model artifact from training run
+        uses: actions/download-artifact@v4
+        with:
+          name: lego-hf-baseline
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: model-artifact
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install app dependencies and browser runtime
+        run: npm install
+
+      - name: Install trained ONNX model into the web build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public/models
+          MODEL="$(find model-artifact -type f -name 'lego-classifier.onnx' -print -quit)"
+          META="$(find model-artifact -type f -name 'lego-classifier.json' -print -quit)"
+          test -n "$MODEL"
+          test -n "$META"
+          cp "$MODEL" public/models/lego-classifier.onnx
+          cp "$META" public/models/lego-classifier.json
+          ls -lh public/models
+
+      - name: Build PWA with local model
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
