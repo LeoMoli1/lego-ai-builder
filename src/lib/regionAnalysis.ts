@@ -58,7 +58,9 @@ export async function analyzeRegionHints(blob: Blob, regions: DetectedRegion[]):
       })).sort((a, b) => a.distance - b.distance)
       const suggestedColor = ranked[0]?.name ?? 'Altro'
       const colorConfidence = Math.max(0, Math.min(1, 1 - (ranked[0]?.distance ?? 255) / 300))
-      const ratio = Math.max(region.width / Math.max(region.height, 0.01), region.height / Math.max(region.width, 0.01))
+      const boxWidth = region.width / 100 * canvas.width
+      const boxHeight = region.height / 100 * canvas.height
+      const ratio = Math.max(boxWidth / Math.max(boxHeight, 0.01), boxHeight / Math.max(boxWidth, 0.01))
       const candidates = PART_CATALOG.map(part => {
         const partRatio = Math.max(part.widthStuds / part.lengthStuds, part.lengthStuds / part.widthStuds)
         const error = Math.abs(Math.log(ratio / partRatio))
