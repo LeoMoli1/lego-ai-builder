@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PART_CATALOG } from './data/partsCatalog'
-import { deleteScan, getScan, listScans, preprocessPhoto, saveScan, type SavedScan } from './lib/photoStore'
-import { detectForegroundRegions, type DetectedRegion } from './lib/segmentPhoto'
+import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
+import { detectForegroundRegions } from './lib/segmentPhoto'
+import { analyzeRegionHints } from './lib/regionAnalysis'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
@@ -20,10 +21,11 @@ export default function App() {
   const [parts, setParts] = useState<Part[]>(readParts)
   const [photo, setPhoto] = useState<string | null>(null)
   const [photoName, setPhotoName] = useState('')
+  const [currentScanId, setCurrentScanId] = useState<string | null>(null)
   const [scans, setScans] = useState<Omit<SavedScan, 'blob'>[]>([])
   const [scanBusy, setScanBusy] = useState(false)
   const [analysisBusy, setAnalysisBusy] = useState(false)
-  const [regions, setRegions] = useState<(DetectedRegion & { accepted: boolean })[]>([])
+  const [regions, setRegions] = useState<SavedRegionAnnotation[]>([])
   const [contrastThreshold, setContrastThreshold] = useState(48)
   const [minRegionSize, setMinRegionSize] = useState(0.00035)
   const [pieceName, setPieceName] = useState(PART_CATALOG[0].name)
@@ -31,7 +33,7 @@ export default function App() {
   const [pieceQty, setPieceQty] = useState('1')
   const [category, setCategory] = useState('Tutte')
   const [inventorySearch, setInventorySearch] = useState('')
-  const [notice, setNotice] = useState('La base dell’app è pronta. Il riconoscimento automatico sarà attivato dopo l’integrazione del modello di visione.')
+  const [notice, setNotice] = useState('La fotocamera e l’analisi locale sono pronte. I suggerimenti di colore e forma vanno confermati manualmente.')
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(parts)) }, [parts])
   useEffect(() => { listScans().then(setScans).catch(() => setNotice('Archivio foto non disponibile in questo browser.')) }, [])
@@ -45,7 +47,7 @@ export default function App() {
       const scan: SavedScan = { id: crypto.randomUUID(), name: file.name, createdAt: Date.now(), width: processed.width, height: processed.height, blob: processed.blob }
       await saveScan(scan)
       if (photo) URL.revokeObjectURL(photo)
-      setPhoto(URL.createObjectURL(processed.blob)); setPhotoName(file.name); setRegions([])
+      setPhoto(URL.createObjectURL(processed.blob)); setPhotoName(file.name); setCurrentScanId(scan.id); setRegions([])
       setScans(await listScans())
       setNotice(`Foto ottimizzata e salvata sul dispositivo (${processed.width} × ${processed.height} px). Non è ancora stata riconosciuta automaticamente.`)
     } catch (error) {
@@ -61,14 +63,57 @@ export default function App() {
       const response = await fetch(photo)
       const blob = await response.blob()
       const found = await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
-      setRegions(found.map(region => ({ ...region, accepted: true })))
+      const hints = await analyzeRegionHints(blob, found)
+      const reviewed: SavedRegionAnnotation[] = found.map((region, index) => ({
+        ...region,
+        accepted: true,
+        catalogId: hints[index]?.suggestedCatalogId ?? PART_CATALOG[0].id,
+        color: hints[index]?.suggestedColor ?? 'Altro',
+        suggestedCatalogId: hints[index]?.suggestedCatalogId ?? PART_CATALOG[0].id,
+        suggestedColor: hints[index]?.suggestedColor ?? 'Altro',
+        colorConfidence: hints[index]?.colorConfidence ?? 0,
+      }))
+      setRegions(reviewed)
+      if (currentScanId) await saveAnnotations(currentScanId, reviewed)
       setNotice(found.length ? `Analisi preliminare: individuate ${found.length} aree candidate. I riquadri non sono identificazioni certe di mattoncini.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
   }
+  function commitRegions(next: SavedRegionAnnotation[]) {
+    setRegions(next)
+    if (currentScanId) void saveAnnotations(currentScanId, next).catch(() => setNotice('Non è stato possibile salvare le annotazioni in locale.'))
+  }
   function toggleRegion(id: number) {
-    setRegions(prev => prev.map(region => region.id === id ? { ...region, accepted: !region.accepted } : region))
+    commitRegions(regions.map(region => region.id === id ? { ...region, accepted: !region.accepted } : region))
+  }
+  function updateRegion(id: number, patch: Partial<SavedRegionAnnotation>) {
+    commitRegions(regions.map(region => region.id === id ? { ...region, ...patch } : region))
+  }
+  function addSelectedRegionsToInventory() {
+    const selected = regions.filter(region => region.accepted)
+    if (!selected.length) return
+    const grouped = new Map<string, { catalogId: string; color: string; quantity: number }>()
+    for (const region of selected) {
+      const key = region.catalogId + '|' + region.color
+      const current = grouped.get(key)
+      grouped.set(key, { catalogId: region.catalogId, color: region.color, quantity: (current?.quantity ?? 0) + 1 })
+    }
+    setParts(prev => {
+      const next = [...prev]
+      for (const item of grouped.values()) {
+        const catalogPart = PART_CATALOG.find(part => part.id === item.catalogId) ?? PART_CATALOG[0]
+        const existing = next.find(part => part.catalogId === item.catalogId && part.color === item.color)
+        if (existing) {
+          const index = next.findIndex(part => part.id === existing.id)
+          next[index] = { ...existing, quantity: existing.quantity + item.quantity }
+        } else {
+          next.push({ id: crypto.randomUUID(), catalogId: item.catalogId, name: catalogPart.name, color: item.color, quantity: item.quantity })
+        }
+      }
+      return next
+    })
+    setNotice(`Aggiunte all’inventario ${selected.length} aree etichettate. Verifica sempre che ogni area corrisponda a un singolo pezzo.`)
   }
   function exportAnnotations() {
     const selected = regions.filter(region => region.accepted)
@@ -79,7 +124,7 @@ export default function App() {
       note: 'Le aree selezionate sono regioni fotografiche candidate, non pezzi LEGO identificati.',
       totalCandidates: regions.length,
       selectedCount: selected.length,
-      regions: selected.map(({ id, left, top, width, height, area }) => ({ id, left, top, width, height, area })),
+      regions: selected.map(({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence }) => ({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence })),
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -94,11 +139,14 @@ export default function App() {
     const scan = await getScan(id)
     if (!scan) return
     if (photo) URL.revokeObjectURL(photo)
-    setPhoto(URL.createObjectURL(scan.blob)); setPhotoName(scan.name); setRegions([])
-    setNotice('Immagine recuperata dall’archivio locale. Il riconoscimento automatico non è ancora attivo.')
+    setPhoto(URL.createObjectURL(scan.blob)); setPhotoName(scan.name); setCurrentScanId(scan.id)
+    const saved = await getAnnotations(scan.id)
+    setRegions(saved)
+    setNotice(saved.length ? 'Foto e annotazioni recuperate dall’archivio locale.' : 'Immagine recuperata. Avvia l’analisi per individuare le aree candidate.')
   }
   async function removeSavedScan(id: string) {
     await deleteScan(id)
+    if (currentScanId === id) { setCurrentScanId(null); setPhoto(null); setPhotoName(''); setRegions([]) }
     setScans(await listScans())
     setNotice('Foto eliminata dall’archivio locale.')
   }
@@ -140,9 +188,15 @@ export default function App() {
         {photo && <><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
           <b>{regions.filter(region => region.accepted).length} aree selezionate su {regions.length}</b>
           <span>Controlla ogni riquadro: seleziona solo le regioni che corrispondono visivamente a un pezzo. La selezione non equivale a un’identificazione automatica.</span>
-          <div className="annotation-actions"><button onClick={() => setRegions(prev => prev.map(region => ({ ...region, accepted: true })))}>Seleziona tutte</button><button onClick={() => setRegions(prev => prev.map(region => ({ ...region, accepted: false })))}>Deseleziona tutte</button><button onClick={exportAnnotations} disabled={!regions.some(region => region.accepted)}>Esporta selezionate JSON ↓</button></div>
-          <div className="region-review">{regions.map(region => <label key={region.id} className={region.accepted ? "region-row selected" : "region-row"}><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}% · {region.area} px analizzati</small></span></label>)}</div>
-          <button onClick={() => setRegions([])}>Nascondi riquadri</button>
+          <div className="annotation-actions"><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: true })))}>Seleziona tutte</button><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: false })))}>Deseleziona tutte</button><button onClick={exportAnnotations} disabled={!regions.some(region => region.accepted)}>Esporta selezionate JSON ↓</button></div>
+          <div className="region-review">{regions.map(region => <div key={region.id} className={region.accepted ? "region-row selected" : "region-row"}>
+            <label className="region-check"><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}%</small></span></label>
+            <label className="region-field">Tipo<select value={region.catalogId} onChange={e => updateRegion(region.id, { catalogId: e.target.value })}>{PART_CATALOG.map(part => <option key={part.id} value={part.id}>{part.name}</option>)}</select></label>
+            <label className="region-field">Colore<select value={region.color} onChange={e => updateRegion(region.id, { color: e.target.value })}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(color => <option key={color}>{color}</option>)}</select></label>
+            <small className="region-hint">Suggerimento colore: {region.suggestedColor} · affidabilità indicativa {region.colorConfidence}%</small>
+          </div>)}</div>
+          <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button>
+          <button onClick={() => commitRegions([])}>Nascondi riquadri</button>
         </div>}</>}
         {photoName && <div className="file-name">Immagine: {photoName}</div>}
         <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="section-head"><h2>Scansioni salvate</h2><span className="muted">{scans.length} foto</span></div>
@@ -169,6 +223,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.7.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.8.0</footer>
   </div>
 }
