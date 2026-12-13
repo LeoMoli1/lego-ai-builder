@@ -2,9 +2,9 @@
 
 Applicazione iPhone-first per catalogare mattoncini LEGO e, nelle fasi successive, generare costruzioni MOC con istruzioni.
 
-## Stato attuale — 0.1.0
+## Stato attuale — 0.3.0
 
-Questa prima base include interfaccia responsive, acquisizione fotografica, inventario manuale locale, preferenze di categoria e struttura PWA. Il riconoscimento automatico e la generazione geometrica non sono ancora implementati: l'app li dichiara esplicitamente come funzioni in sviluppo.
+La versione include interfaccia responsive, acquisizione fotografica, inventario locale con ricerca, quantità modificabili ed esportazione JSON, oltre a un primo catalogo geometrico locale di 15 profili generici. Il catalogo descrive dimensioni in stud e plate, ma non è ancora un database completo di codici LEGO ufficiali. Il riconoscimento automatico da immagini e la generazione geometrica non sono ancora implementati.
 
 ## Avvio locale
 
