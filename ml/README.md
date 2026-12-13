@@ -4,7 +4,7 @@ This folder contains a reproducible first machine-learning pipeline. The app doe
 
 ## Model design
 
-The first classifier baseline is **MobileNetV3-Small**, trained from scratch with PyTorch/torchvision. It is intentionally compact and suitable for later ONNX conversion. It classifies a crop that already contains one LEGO piece; it does not locate multiple pieces in a full photograph. Detection and classification remain separate tasks.
+The first classifier baseline is **MobileNetV3-Small**, trained with PyTorch/torchvision. The training script supports both training from scratch and optional ImageNet-pretrained initialization (`--pretrained`), with optional initial backbone freezing (`--freeze-backbone-epochs`). The Colab notebook uses pretrained initialization as a practical baseline for a dataset with relatively few real photographs per part ID. It is intentionally compact and suitable for later ONNX conversion. It classifies a crop that already contains one LEGO piece; it does not locate multiple pieces in a full photograph. Detection and classification remain separate tasks.
 
 The classifier's output classes are the folder names (ideally verified LEGO part IDs). Color is not part of the class label and should be estimated separately. The app must retain an "uncertain/unknown" outcome rather than forcing a prediction.
 
