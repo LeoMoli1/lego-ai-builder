@@ -61,6 +61,22 @@ python ml/export_onnx.py --checkpoint ml/runs/lego-mobilenet-v1/best.pt
 
 This creates an ONNX model and a JSON sidecar containing class order and preprocessing metadata. ONNX export is not proof of iPhone Safari compatibility: verify numerical parity, memory use, latency and offline inference on the actual device before integrating it into the PWA.
 
+## Evaluate the held-out real-photo test set
+
+After training, run the detailed evaluation on the untouched test split:
+
+```bash
+python ml/evaluate_classifier.py --checkpoint ml/runs/lego-mobilenet-v1/best.pt --test data/lego-classification/test --output ml/runs/lego-mobilenet-v1/evaluation.json
+```
+
+The report includes top-1/top-5 accuracy, macro precision/recall/F1, per-class results, a confusion matrix and model-only latency on the selected training device. This latency is not an iPhone measurement and excludes browser image decoding and preprocessing. Never use the final test report to tune the model.
+
+## iPhone browser validation
+
+ONNX Runtime Web documents its WebAssembly backend as supported on Safari for iOS. Its WebGPU backend is not listed as supported on Safari for iOS, so the first iPhone target should be WASM, not WebGPU. This is a platform support statement, not proof that this particular model meets performance or memory targets.
+
+After exporting ONNX, validate on the actual iPhone and Safari version: compare browser logits with PyTorch on the same image, run a batch of varied real photos, record cold-start and warm inference latency, check peak memory and confirm inference after enabling airplane mode with the PWA already installed/cached. Keep the model out of the production app until those checks pass.
+
 ## Detection remains separate
 
 `prepare_voc.py` converts PASCAL VOC boxes into a one-class YOLO dataset for a detector. It answers "where is a piece?" only. No detector training weights are included yet. Do not treat the classifier as a full-photo detector.
