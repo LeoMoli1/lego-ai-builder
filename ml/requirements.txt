@@ -1,0 +1,5 @@
+# Training/export environment for the first classifier baseline.
+# Install a PyTorch build suitable for your OS/GPU from https://pytorch.org/get-started/locally/
+torch>=2.2
+torchvision>=0.17
+onnx>=1.15
