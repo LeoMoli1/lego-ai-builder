@@ -27,3 +27,4 @@ npm run build
 7. Test offline e ottimizzazione iPhone.
 
 Il progetto privilegia elaborazione locale e dipendenze open-source per mantenere il costo di utilizzo a zero. Eventuali servizi gratuiti possono avere limiti del fornitore.
+
