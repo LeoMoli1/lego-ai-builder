@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { strToU8, zipSync } from 'fflate'
 import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
@@ -22,11 +22,14 @@ export default function App() {
   const [parts, setParts] = useState<Part[]>(readParts)
   const [photo, setPhoto] = useState<string | null>(null)
   const [photoName, setPhotoName] = useState('')
+  const [photoDimensions, setPhotoDimensions] = useState<{ width: number; height: number } | null>(null)
   const [currentScanId, setCurrentScanId] = useState<string | null>(null)
   const [scans, setScans] = useState<Omit<SavedScan, 'blob'>[]>([])
   const [scanBusy, setScanBusy] = useState(false)
   const [analysisBusy, setAnalysisBusy] = useState(false)
   const [datasetBusy, setDatasetBusy] = useState(false)
+  const [manualMode, setManualMode] = useState(false)
+  const [draftBox, setDraftBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const [regions, setRegions] = useState<SavedRegionAnnotation[]>([])
   const [contrastThreshold, setContrastThreshold] = useState(48)
   const [minRegionSize, setMinRegionSize] = useState(0.00035)
@@ -49,7 +52,7 @@ export default function App() {
       const scan: SavedScan = { id: crypto.randomUUID(), name: file.name, createdAt: Date.now(), width: processed.width, height: processed.height, blob: processed.blob }
       await saveScan(scan)
       if (photo) URL.revokeObjectURL(photo)
-      setPhoto(URL.createObjectURL(processed.blob)); setPhotoName(file.name); setCurrentScanId(scan.id); setRegions([])
+      setPhoto(URL.createObjectURL(processed.blob)); setPhotoName(file.name); setPhotoDimensions({ width: processed.width, height: processed.height }); setCurrentScanId(scan.id); setRegions([]); setManualMode(false); setDraftBox(null)
       setScans(await listScans())
       setNotice(`Foto ottimizzata e salvata sul dispositivo (${processed.width} × ${processed.height} px). Non è ancora stata riconosciuta automaticamente.`)
     } catch (error) {
@@ -82,6 +85,61 @@ export default function App() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
+  }
+  function pointerPosition(event: ReactPointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100))
+    const y = Math.max(0, Math.min(100, (event.clientY - rect.top) / rect.height * 100))
+    return { x, y }
+  }
+  function startManualBox(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!manualMode || !photo) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const point = pointerPosition(event)
+    setDraftBox({ left: point.x, top: point.y, width: 0, height: 0 })
+  }
+  function moveManualBox(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!manualMode || !draftBox) return
+    const point = pointerPosition(event)
+    setDraftBox({
+      left: Math.min(draftBox.left, point.x),
+      top: Math.min(draftBox.top, point.y),
+      width: Math.abs(point.x - draftBox.left),
+      height: Math.abs(point.y - draftBox.top),
+    })
+  }
+  async function finishManualBox(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!manualMode || !draftBox || !photo) return
+    const point = pointerPosition(event)
+    const box = {
+      left: Math.min(draftBox.left, point.x),
+      top: Math.min(draftBox.top, point.y),
+      width: Math.abs(point.x - draftBox.left),
+      height: Math.abs(point.y - draftBox.top),
+    }
+    setDraftBox(null)
+    if (box.width < 1 || box.height < 1) return
+    const id = Math.max(0, ...regions.map(region => region.id)) + 1
+    const region = { id, ...box, area: Math.round(box.width / 100 * (photoDimensions?.width ?? 320) * box.height / 100 * (photoDimensions?.height ?? 320)) }
+    try {
+      const response = await fetch(photo)
+      const hints = await analyzeRegionHints(await response.blob(), [region])
+      const hint = hints[0]
+      const annotated: SavedRegionAnnotation = {
+        ...region, accepted: true,
+        catalogId: hint?.suggestedCatalogId ?? PART_CATALOG[0].id,
+        color: hint?.suggestedColor ?? 'Altro',
+        suggestedCatalogId: hint?.suggestedCatalogId ?? PART_CATALOG[0].id,
+        suggestedColor: hint?.suggestedColor ?? 'Altro',
+        colorConfidence: hint?.colorConfidence ?? 0,
+        shapeConfidence: hint?.shapeConfidence ?? 0,
+      }
+      commitRegions([...regions, annotated])
+      setNotice(`Aggiunto manualmente il riquadro ${id}. Controlla tipo e colore suggeriti.`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Non è stato possibile analizzare il riquadro manuale.')
+    }
   }
   function commitRegions(next: SavedRegionAnnotation[]) {
     setRegions(next)
@@ -216,14 +274,14 @@ export default function App() {
     const scan = await getScan(id)
     if (!scan) return
     if (photo) URL.revokeObjectURL(photo)
-    setPhoto(URL.createObjectURL(scan.blob)); setPhotoName(scan.name); setCurrentScanId(scan.id)
+    setPhoto(URL.createObjectURL(scan.blob)); setPhotoName(scan.name); setPhotoDimensions({ width: scan.width, height: scan.height }); setCurrentScanId(scan.id); setManualMode(false); setDraftBox(null)
     const saved = await getAnnotations(scan.id)
     setRegions(saved)
     setNotice(saved.length ? 'Foto e annotazioni recuperate dall’archivio locale.' : 'Immagine recuperata. Avvia l’analisi per individuare le aree candidate.')
   }
   async function removeSavedScan(id: string) {
     await deleteScan(id)
-    if (currentScanId === id) { setCurrentScanId(null); setPhoto(null); setPhotoName(''); setRegions([]) }
+    if (currentScanId === id) { setCurrentScanId(null); setPhoto(null); setPhotoName(''); setPhotoDimensions(null); setRegions([]); setManualMode(false); setDraftBox(null) }
     setScans(await listScans())
     setNotice('Foto eliminata dall’archivio locale.')
   }
@@ -259,10 +317,10 @@ export default function App() {
         <div className="quick-grid"><button className="quick-card" onClick={() => setTab('scanner')}><span className="quick-icon">▣</span><b>Scansiona i pezzi</b><small>Acquisisci una fotografia</small><span className="arrow">↗</span></button><button className="quick-card" onClick={() => setTab('inventory')}><span className="quick-icon">▦</span><b>Gestisci inventario</b><small>Controlla i pezzi salvati</small><span className="arrow">↗</span></button></div>
       </section>}
       {tab === 'scanner' && <section className="page"><div className="eyebrow">ACQUISIZIONE</div><h1>Scansiona i tuoi<br/><span>mattoncini.</span></h1><p className="lead">Disponi i pezzi su una superficie piana, ben separati e con i dettagli visibili. Una sola foto per sessione.</p>
-        <div className="scan-frame">{photo ? <div className="scan-image-wrap"><img src={photo} alt="Fotografia dei mattoncini acquisita"/>{regions.map(region => <div key={region.id} className={region.accepted ? "detection-box accepted" : "detection-box rejected"} style={{ left: `${region.left}%`, top: `${region.top}%`, width: `${region.width}%`, height: `${region.height}%` }}><span>{region.id}</span></div>)}</div> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
+        <div className="scan-frame" style={photoDimensions ? { aspectRatio: `${photoDimensions.width} / ${photoDimensions.height}` } : undefined}>{photo ? <div className={manualMode ? "scan-image-wrap manual-draw-mode" : "scan-image-wrap"} onPointerDown={startManualBox} onPointerMove={moveManualBox} onPointerUp={finishManualBox}><img src={photo} alt="Fotografia dei mattoncini acquisita"/>{regions.map(region => <div key={region.id} className={region.accepted ? "detection-box accepted" : "detection-box rejected"} style={{ left: `${region.left}%`, top: `${region.top}%`, width: `${region.width}%`, height: `${region.height}%` }}><span>{region.id}</span></div>)}{draftBox && <div className="draft-box" style={{ left: `${draftBox.left}%`, top: `${draftBox.top}%`, width: `${draftBox.width}%`, height: `${draftBox.height}%` }}/>}</div> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
         <input ref={inputRef} className="hidden" type="file" accept="image/*" capture="environment" onChange={e => onPhoto(e.target.files?.[0])}/>
         <button className="primary full" disabled={scanBusy} onClick={() => inputRef.current?.click()}>{scanBusy ? "Elaborazione locale…" : "Apri fotocamera / foto"} <span>→</span></button>
-        {photo && <><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
+        {photo && <><button className={manualMode ? "secondary full active-draw" : "secondary full"} onClick={() => { setManualMode(value => !value); setDraftBox(null) }}>{manualMode ? "Disegno attivo: trascina sulla foto per aggiungere un riquadro" : "Aggiungi un riquadro manualmente"}</button><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
           <b>{regions.filter(region => region.accepted).length} aree selezionate su {regions.length}</b>
           <span>Controlla ogni riquadro: seleziona solo le regioni che corrispondono visivamente a un pezzo. La selezione non equivale a un’identificazione automatica.</span>
           <div className="annotation-actions"><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: true })))}>Seleziona tutte</button><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: false })))}>Deseleziona tutte</button><button onClick={exportAnnotations} disabled={!regions.some(region => region.accepted)}>Esporta selezionate JSON ↓</button></div>
@@ -300,6 +358,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.9.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 1.0.0</footer>
   </div>
 }
