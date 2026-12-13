@@ -1,0 +1,95 @@
+name: Train LEGO baseline from public dataset
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ml/prepare_hf_subset.py"
+      - "ml/validate_onnx.py"
+      - "ml/train_classifier.py"
+      - "ml/evaluate_classifier.py"
+      - "ml/export_onnx.py"
+      - "ml/README.md"
+      - ".github/workflows/train-public-dataset.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lego-public-dataset-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install CPU machine-learning dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "datasets>=3,<5" pillow onnx onnxruntime
+
+      - name: Prepare a balanced sample from Hugging Face (no user photos)
+        run: |
+          python ml/prepare_hf_subset.py \
+            --dataset pvrancx/legobricks \
+            --output data/hf-legobricks \
+            --max-rows 40000 \
+            --max-images 3000 \
+            --per-class 12 \
+            --buffer-size 10000 \
+            --seed 42
+
+      - name: Train MobileNetV3-Small baseline
+        run: |
+          python ml/train_classifier.py \
+            --data data/hf-legobricks \
+            --output ml/runs/hf-legobricks-baseline \
+            --epochs 4 \
+            --batch-size 64 \
+            --pretrained \
+            --freeze-backbone-epochs 1 \
+            --patience 2 \
+            --workers 2 \
+            --seed 42
+
+      - name: Evaluate held-out synthetic-render split
+        run: |
+          python ml/evaluate_classifier.py \
+            --checkpoint ml/runs/hf-legobricks-baseline/best.pt \
+            --test data/hf-legobricks/test \
+            --output ml/runs/hf-legobricks-baseline/evaluation.json \
+            --batch-size 64 \
+            --workers 2
+
+      - name: Export ONNX and validate numerical parity
+        run: |
+          python ml/export_onnx.py \
+            --checkpoint ml/runs/hf-legobricks-baseline/best.pt \
+            --output ml/runs/hf-legobricks-baseline/lego-classifier.onnx
+          python ml/validate_onnx.py \
+            --checkpoint ml/runs/hf-legobricks-baseline/best.pt \
+            --onnx ml/runs/hf-legobricks-baseline/lego-classifier.onnx \
+            --test data/hf-legobricks/test \
+            --output ml/runs/hf-legobricks-baseline/onnx-validation.json
+
+      - name: Upload model and reproducible reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lego-hf-baseline-\${{ github.run_number }}
+          path: |
+            ml/runs/hf-legobricks-baseline/
+            data/hf-legobricks/manifest.json
+          if-no-files-found: warn
+          retention-days: 30
