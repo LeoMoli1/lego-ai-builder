@@ -51,17 +51,18 @@ async function getModel() {
   return sessionPromise
 }
 
-function softmax(logits: Float32Array | number[]) {
+function softmax(logits: number[]) {
   const max = Math.max(...logits)
-  const values = Array.from(logits, value => Math.exp(value - max))
+  const values = logits.map(value => Math.exp(value - max))
   const sum = values.reduce((total, value) => total + value, 0) || 1
   return values.map(value => value / sum)
 }
 
-export async function classifyRegion(
+export async function classifyRegions(
   imageBlob: Blob,
-  region: { left: number; top: number; width: number; height: number },
-): Promise<ModelPrediction | null> {
+  regions: { left: number; top: number; width: number; height: number }[],
+): Promise<(ModelPrediction | null)[]> {
+  if (!regions.length) return []
   const { session, metadata } = await getModel()
   const imageSize = metadata.image_size ?? 224
   const url = URL.createObjectURL(imageBlob)
@@ -70,52 +71,59 @@ export async function classifyRegion(
     image.src = url
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve()
-      image.onerror = () => reject(new Error('Impossibile preparare il ritaglio per il modello AI.'))
+      image.onerror = () => reject(new Error('Impossibile preparare i ritagli per il modello AI.'))
     })
-    const sx = Math.max(0, Math.floor(region.left / 100 * image.naturalWidth))
-    const sy = Math.max(0, Math.floor(region.top / 100 * image.naturalHeight))
-    const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.ceil(region.width / 100 * image.naturalWidth)))
-    const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.ceil(region.height / 100 * image.naturalHeight)))
-    const canvas = document.createElement('canvas')
-    canvas.width = imageSize
-    canvas.height = imageSize
-    const context = canvas.getContext('2d', { willReadFrequently: true })
-    if (!context) throw new Error('Canvas non disponibile per il modello AI.')
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, imageSize, imageSize)
-    context.drawImage(image, sx, sy, sw, sh, 0, 0, imageSize, imageSize)
-    const pixels = context.getImageData(0, 0, imageSize, imageSize).data
+    const plane = imageSize * imageSize
     const mean = metadata.normalization?.mean ?? [0.485, 0.456, 0.406]
     const std = metadata.normalization?.std ?? [0.229, 0.224, 0.225]
-    const input = new Float32Array(3 * imageSize * imageSize)
-    const plane = imageSize * imageSize
-    for (let pixel = 0; pixel < plane; pixel++) {
-      const offset = pixel * 4
-      input[pixel] = (pixels[offset] / 255 - mean[0]) / std[0]
-      input[plane + pixel] = (pixels[offset + 1] / 255 - mean[1]) / std[1]
-      input[2 * plane + pixel] = (pixels[offset + 2] / 255 - mean[2]) / std[2]
-    }
-    const inputName = session.inputNames[0]
-    const outputName = session.outputNames[0]
-    const output = await session.run({
-      [inputName]: new ort.Tensor('float32', input, [1, 3, imageSize, imageSize]),
+    const input = new Float32Array(regions.length * 3 * plane)
+
+    regions.forEach((region, batchIndex) => {
+      const sx = Math.max(0, Math.floor(region.left / 100 * image.naturalWidth))
+      const sy = Math.max(0, Math.floor(region.top / 100 * image.naturalHeight))
+      const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.ceil(region.width / 100 * image.naturalWidth)))
+      const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.ceil(region.height / 100 * image.naturalHeight)))
+      const canvas = document.createElement('canvas')
+      canvas.width = imageSize
+      canvas.height = imageSize
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (!context) throw new Error('Canvas non disponibile per il modello AI.')
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, imageSize, imageSize)
+      context.drawImage(image, sx, sy, sw, sh, 0, 0, imageSize, imageSize)
+      const pixels = context.getImageData(0, 0, imageSize, imageSize).data
+      const batchOffset = batchIndex * 3 * plane
+      for (let pixel = 0; pixel < plane; pixel++) {
+        const offset = pixel * 4
+        input[batchOffset + pixel] = (pixels[offset] / 255 - mean[0]) / std[0]
+        input[batchOffset + plane + pixel] = (pixels[offset + 1] / 255 - mean[1]) / std[1]
+        input[batchOffset + 2 * plane + pixel] = (pixels[offset + 2] / 255 - mean[2]) / std[2]
+      }
     })
-    const logits = output[outputName].data as Float32Array
-    const probabilities = softmax(logits)
-    const ranked = probabilities
-      .map((confidence, index) => ({ label: metadata.classes[index] ?? `classe-${index}`, confidence }))
-      .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, 5)
-    const best = ranked[0]
-    if (!best) return null
-    return {
-      label: best.label,
-      confidence: Math.round(best.confidence * 1000) / 10,
-      alternatives: ranked.slice(1).map(item => ({
-        label: item.label,
-        confidence: Math.round(item.confidence * 1000) / 10,
-      })),
-    }
+
+    const output = await session.run({
+      [session.inputNames[0]]: new ort.Tensor('float32', input, [regions.length, 3, imageSize, imageSize]),
+    })
+    const logits = output[session.outputNames[0]].data as Float32Array
+    const classCount = metadata.classes.length
+    return regions.map((_, batchIndex) => {
+      const row = Array.from(logits.slice(batchIndex * classCount, (batchIndex + 1) * classCount))
+      const probabilities = softmax(row)
+      const ranked = probabilities
+        .map((confidence, index) => ({ label: metadata.classes[index] ?? `classe-${index}`, confidence }))
+        .sort((a, b) => b.confidence - a.confidence)
+        .slice(0, 5)
+      const best = ranked[0]
+      if (!best) return null
+      return {
+        label: best.label,
+        confidence: Math.round(best.confidence * 1000) / 10,
+        alternatives: ranked.slice(1).map(item => ({
+          label: item.label,
+          confidence: Math.round(item.confidence * 1000) / 10,
+        })),
+      }
+    })
   } finally {
     URL.revokeObjectURL(url)
   }
