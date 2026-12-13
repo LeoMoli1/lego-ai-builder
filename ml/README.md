@@ -1,38 +1,68 @@
 # LEGO AI Builder — ML preparation
 
-This folder contains the first reproducible data-preparation step for a LEGO-piece detector.
+This folder contains a reproducible first machine-learning pipeline. The app does not yet ship trained weights.
 
-## Scope
+## Model design
 
-The current script converts PASCAL VOC XML bounding boxes into YOLO text labels. All annotated objects are mapped to one class, `lego_piece`. This model stage answers **where are the pieces?** It does not identify a part number or distinguish visually similar part types. Classification is a separate stage.
+The first classifier baseline is **MobileNetV3-Small**, trained from scratch with PyTorch/torchvision. It is intentionally compact and suitable for later ONNX conversion. It classifies a crop that already contains one LEGO piece; it does not locate multiple pieces in a full photograph. Detection and classification remain separate tasks.
 
-## Prepare a dataset
+The classifier's output classes are the folder names (ideally verified LEGO part IDs). Color is not part of the class label and should be estimated separately. The app must retain an "uncertain/unknown" outcome rather than forcing a prediction.
 
-1. Download and extract a permitted copy of the *Tagged images with LEGO bricks* dataset from the institutional record linked in the research paper.
-2. Keep the image files and their same-basename XML annotation files together. Nested folders are supported.
-3. Use Python 3.10+:
+## Prepare a classification dataset
 
-```bash
-python ml/prepare_voc.py --source /path/to/extracted-dataset --output ./data/lego-detection
+Arrange verified single-piece crops into the following structure. Each folder name must be a stable part ID:
+
+```text
+data/lego-classification/
+  train/
+    3001/
+    3002/
+  val/
+    3001/
+    3002/
+  test/
+    3001/
+    3002/
 ```
 
-The script creates `images/{train,val,test}`, `labels/{train,val,test}`, and `data.yaml`. The default split is 80/10/10 and is deterministic (seed 42). It only includes images with a matching XML file. Inspect the output and annotation quality before training.
+All three splits must contain the same class folders. Prefer the real-photo classification dataset described in the research paper. If the source also contains synthetic renders, keep track of them and do not let render-only evaluation stand in for real-photo performance.
 
-## Important evaluation caveat
+Before training, inspect the class mapping and remove incorrect crops. Keep near-duplicate images and photos from the same capture session in only one split. The final test split should contain real photographs that are never used for training, augmentation, threshold selection, or model selection.
 
-A random image split is a baseline, not a guarantee against near-duplicate leakage or session-level correlation. Before reporting metrics, group images from the same capture session or near-duplicate sequence into a single split where that metadata is available. Keep a separate test set made only of real photographs that were never used for training or model selection. Synthetic renders can supplement training but must not replace real-photo evaluation.
+## Train
 
-## Next stages
+Install dependencies. Choose a PyTorch build for your machine from the official PyTorch installation selector, then install the remaining packages:
 
-- Train and evaluate a lightweight detector using a framework and model license compatible with the intended app distribution.
-- Train a separate classifier for part IDs using verified single-piece crops and a curated class mapping.
-- Export a mobile-friendly model (for example ONNX) only after verifying conversion parity and iPhone Safari performance.
-- Integrate on-device inference only after model weights, licensing, accuracy, confidence thresholds, and offline behavior are verified.
+```bash
+python -m pip install -r ml/requirements.txt
+python ml/train_classifier.py --data data/lego-classification --epochs 30 --batch-size 32
+```
 
-No trained weights are included. The app must continue to label its current photo workflow as assisted scanning until a model has passed real-photo evaluation.
+The script automatically selects CUDA, Apple Silicon MPS, or CPU. It writes the best validation checkpoint, class mapping and test metrics to `ml/runs/lego-mobilenet-v1/`. Training from scratch may take a long time on CPU; a GPU is recommended for the full 431-class dataset.
+
+## Export for browser inference
+
+After a successful training run:
+
+```bash
+python -m pip install onnx
+python ml/export_onnx.py --checkpoint ml/runs/lego-mobilenet-v1/best.pt
+```
+
+This creates an ONNX model and a JSON sidecar containing class order and preprocessing metadata. ONNX export is not proof of iPhone Safari compatibility: verify numerical parity, memory use, latency and offline inference on the actual device before integrating it into the PWA.
+
+## Detection remains separate
+
+`prepare_voc.py` converts PASCAL VOC boxes into a one-class YOLO dataset for a detector. It answers "where is a piece?" only. No detector training weights are included yet. Do not treat the classifier as a full-photo detector.
+
+## Evaluation and limitations
+
+The current classifier script reports validation and test top-1 accuracy. These numbers are meaningful only when the test set is independent and consists of real photographs. Add per-class metrics, confusion analysis, calibration and a manually collected iPhone test set before considering the model production-ready.
+
+A random split is a baseline, not a guarantee against near-duplicate leakage or session-level correlation. Group images from the same capture session or near-duplicate sequence into one split wherever possible.
 
 ## Dataset and attribution
 
 Research reference: Boiński, *Photos and rendered images of LEGO bricks*, Scientific Data (2023), https://doi.org/10.1038/s41597-023-02682-2.
 
-The article describes several distinct data records. Check the terms and licensing of the specific data record and any third-party materials before downloading, training, redistributing images, or publishing model weights. Do not assume the article's publication license automatically governs every embedded or linked dataset asset.
+The article describes multiple distinct datasets hosted by Most Wiedzy. Verify the terms for the specific data record and any third-party materials before downloading, training, redistributing images or publishing model weights. Do not assume the article's publication license automatically governs every asset in every linked dataset.
