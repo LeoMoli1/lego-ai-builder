@@ -50,6 +50,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, or mps")
+    parser.add_argument("--pretrained", action="store_true", help="Initialize the feature extractor with ImageNet MobileNetV3-Small weights")
+    parser.add_argument("--freeze-backbone-epochs", type=int, default=0, help="Freeze feature extractor for this many initial epochs")
     args = parser.parse_args()
 
     if args.epochs < 1 or args.batch_size < 1 or args.image_size < 64:
@@ -89,7 +91,8 @@ def main() -> None:
     val_loader = DataLoader(val_ds, shuffle=False, **loader_args)
     test_loader = DataLoader(test_ds, shuffle=False, **loader_args)
 
-    model = models.mobilenet_v3_small(weights=None)
+    initial_weights = models.MobileNet_V3_Small_Weights.DEFAULT if args.pretrained else None
+    model = models.mobilenet_v3_small(weights=initial_weights)
     model.classifier[-1] = nn.Linear(model.classifier[-1].in_features, len(train_ds.classes))
     model.to(device)
     criterion = nn.CrossEntropyLoss()
@@ -117,7 +120,13 @@ def main() -> None:
                 count += labels.size(0)
         return total_loss / max(count, 1), correct / max(count, 1)
 
+    if args.freeze_backbone_epochs < 0:
+        parser.error("--freeze-backbone-epochs cannot be negative")
+
     for epoch in range(1, args.epochs + 1):
+        freeze_backbone = args.pretrained and epoch <= args.freeze_backbone_epochs
+        for parameter in model.features.parameters():
+            parameter.requires_grad = not freeze_backbone
         model.train()
         running_loss = 0.0
         seen = 0
@@ -146,6 +155,7 @@ def main() -> None:
                 "class_to_idx": train_ds.class_to_idx,
                 "image_size": size,
                 "architecture": "mobilenet_v3_small",
+                "pretrained": bool(args.pretrained),
             }, args.output / "best.pt")
             model.to(device)
         else:
@@ -164,6 +174,7 @@ def main() -> None:
         "test_images": len(test_ds),
         "best_validation_top1_accuracy": best_accuracy,
         "device": str(device),
+        "pretrained_initialization": bool(args.pretrained),
         "warning": "Metrics are valid only if test images are independent real photographs not used for training or model selection.",
     }
     (args.output / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
