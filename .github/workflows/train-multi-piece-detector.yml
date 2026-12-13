@@ -1,0 +1,77 @@
+name: Train LEGO multi-piece detector
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ml/download_mostwiedzy.py"
+      - "ml/prepare_voc.py"
+      - "ml/train_detector.py"
+      - ".github/workflows/train-multi-piece-detector.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lego-multi-piece-detector-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU machine-learning dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install pillow numpy
+
+      - name: Download public annotated multi-piece LEGO photos
+        run: |
+          python ml/download_mostwiedzy.py \
+            --doi 10.34808/anq4-rn44 \
+            --archive data/tagged-lego.zip \
+            --extract-to data/tagged-lego-photos \
+            --include-dir photos \
+            --delete-archive
+
+      - name: Convert VOC annotations and resize images
+        run: |
+          python ml/prepare_voc.py \
+            --source data/tagged-lego-photos \
+            --output data/lego-multi-piece-detector \
+            --max-images 1800 \
+            --max-side 1024 \
+            --seed 42
+          rm -rf data/tagged-lego-photos
+
+      - name: Train one-class Faster R-CNN detector
+        run: |
+          python ml/train_detector.py \
+            --data data/lego-multi-piece-detector \
+            --output ml/runs/lego-multi-piece-detector \
+            --epochs 5 \
+            --batch-size 2 \
+            --pretrained \
+            --freeze-backbone-epochs 1 \
+            --patience 2 \
+            --workers 2 \
+            --device cpu \
+            --seed 42
+
+      - name: Upload detector checkpoint and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lego-multi-piece-detector
+          path: |
+            ml/runs/lego-multi-piece-detector/
+            data/lego-multi-piece-detector/data.yaml
+          if-no-files-found: warn
+          retention-days: 30
