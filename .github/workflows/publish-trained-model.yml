@@ -11,6 +11,7 @@ on:
       - "src/App.tsx"
       - "src/lib/legoModel.ts"
       - "package.json"
+  workflow_dispatch:
 
 permissions:
   actions: read
@@ -18,13 +19,9 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  publish:
-    if: ${{ github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
+  build:
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout app
@@ -68,5 +65,16 @@ jobs:
         with:
           path: dist
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@v4
+        id: deployment
