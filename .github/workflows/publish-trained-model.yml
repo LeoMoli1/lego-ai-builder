@@ -58,6 +58,9 @@ jobs:
           cp "$META" public/models/lego-classifier.json
           ls -lh public/models
 
+      - name: Smoke-test ONNX Runtime WASM inference
+        run: node scripts/smoke-test-onnx.mjs
+
       - name: Build PWA with local model
         run: npm run build
 
