@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: lego-real-photo-training
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   train:
@@ -41,7 +41,7 @@ jobs:
           python ml/download_mostwiedzy.py \
             --doi 10.34808/arsb-4268 \
             --archive data/mostwiedzy-images-of-lego-bricks.zip \
-            --extract-to data/mostwiedzy-images-of-lego-bricks
+            --extract-to data/mostwiedzy-images-of-lego-bricks \\\n            --delete-archive
 
       - name: Prepare real-photo classification splits
         run: |
