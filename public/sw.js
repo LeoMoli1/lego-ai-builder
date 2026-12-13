@@ -1,4 +1,4 @@
-const CACHE = 'lego-ai-builder-v1';
+const CACHE = 'lego-ai-builder-v2';
 const CORE = ['./', './manifest.webmanifest', './icons/icon.svg'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting()));
