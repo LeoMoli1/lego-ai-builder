@@ -12,7 +12,8 @@
     "vite": "6.4.1",
     "typescript": "5.9.3",
     "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react-dom": "19.1.1",
+    "fflate": "0.8.2"
   },
   "devDependencies": {
     "@types/react": "19.1.16",
