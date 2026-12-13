@@ -66,3 +66,14 @@ A random split is a baseline, not a guarantee against near-duplicate leakage or 
 Research reference: Boiński, *Photos and rendered images of LEGO bricks*, Scientific Data (2023), https://doi.org/10.1038/s41597-023-02682-2.
 
 The article describes multiple distinct datasets hosted by Most Wiedzy. Verify the terms for the specific data record and any third-party materials before downloading, training, redistributing images or publishing model weights. Do not assume the article's publication license automatically governs every asset in every linked dataset.
+
+
+## Prepare the published classification archive
+
+The paper describes a classification archive with 447 part-ID folders and separate `photos/` and `renders/` directories. For the first baseline, prepare **real photos only**:
+
+```bash
+python ml/prepare_classification.py --source /path/to/extracted/archive --source-kind photos --output data/lego-classification
+```
+
+The script performs exact-file SHA256 de-duplication, keeps classes with at least three images, and creates deterministic stratified train/validation/test folders. It does not claim to detect perceptual duplicates or separate capture sessions. Inspect `manifest.json` and the resulting split before training. Do not mix renders into the real-photo test split.
