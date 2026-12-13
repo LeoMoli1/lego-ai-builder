@@ -71,20 +71,28 @@ def inspect(doi: str) -> dict:
         except Exception as error:
             archive_details.append({"url": candidate, "head_error": f"{type(error).__name__}: {error}"})
     license_terms = sorted(set(re.findall(r"(?i)(?:CC[- ]BY(?:[- ]NC)?(?:[- ]SA)?|Creative Commons|license|licence|research or educational purposes)", text)))
+    license_snippets = []
+    for match in re.finditer(r"(?i)license|licence|creative commons|CC BY", text):
+        start, end = max(0, match.start() - 180), min(len(text), match.end() + 260)
+        snippet = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", text[start:end])).strip()
+        if snippet and snippet not in license_snippets:
+            license_snippets.append(snippet)
+        if len(license_snippets) >= 12:
+            break
     return {
         "doi": doi,
         "final_url": final_url,
         "content_type": content_type,
         "archive_link_candidates": unique[:80],
         "archive_details": archive_details,
-        "license_terms_seen_in_landing_html": license_terms,
+        "license_terms_seen_in_landing_html": license_terms,\n        "license_snippets": license_snippets,
         "metadata": metadata[:40],
         "html_bytes_inspected": len(body),
     }
 
 
 def main() -> None:
-    dois = sys.argv[1:] or ["10.34808/rcza-jy08", "10.34808/anq4-rn44"]
+    dois = sys.argv[1:] or ["10.34808/rcza-jy08", "10.34808/anq4-rn44", "10.34808/arsb-4268"]
     results = []
     for doi in dois:
         try:
