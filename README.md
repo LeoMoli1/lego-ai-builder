@@ -2,9 +2,24 @@
 
 Applicazione iPhone-first per catalogare mattoncini LEGO e, nelle fasi successive, generare costruzioni MOC con istruzioni.
 
-## Stato attuale — 1.0.0
+## Stato attuale — baseline AI in sviluppo
 
-La versione include interfaccia responsive, acquisizione fotografica, ridimensionamento e conversione JPEG sul dispositivo, analisi preliminare locale delle aree in primo piano con soglia di contrasto e dimensione minima regolabili, riquadri sovrapposti con selezione e revisione manuale, disegno manuale di riquadri sulla fotografia, suggerimenti euristici di colore e forma, modifica manuale del tipo e colore, salvataggio delle etichette in IndexedDB, aggiunta delle aree confermate all’inventario ed esportazione ZIP di ritagli etichettati con metadati per preparare un dataset, archivio persistente delle scansioni in IndexedDB, inventario locale con ricerca, quantità modificabili ed esportazione JSON, oltre a un primo catalogo geometrico locale di 15 profili generici. Le immagini non vengono inviate a un server. Il catalogo descrive dimensioni in stud e plate, ma non è ancora un database completo di codici LEGO ufficiali. L’analisi delle aree usa una soglia di contrasto rispetto allo sfondo, regolabile dall’utente insieme alla dimensione minima delle regioni. I suggerimenti di colore derivano dal colore medio dei pixel e quelli di forma dal rapporto d’aspetto del riquadro: non sono un modello di intelligenza artificiale e possono essere errati. Le etichette definitive richiedono conferma manuale. L’app non dispone ancora di un modello ML addestrato per il riconoscimento automatico dei mattoncini: pezzi a contatto possono essere rilevati come un’unica regione e ombre/sfondi non uniformi possono produrre falsi risultati. Il riconoscimento automatico dei tipi di pezzo tramite modello ML e la generazione geometrica non sono ancora implementati. Il dataset ZIP esportato è un primo strumento per raccogliere esempi etichettati e addestrare/valutare un modello in una fase successiva.
+L'app include interfaccia responsive, acquisizione fotografica, archivio locale in IndexedDB, inventario, analisi preliminare delle aree e revisione manuale. È stata aggiunta una prima pipeline di classificazione MobileNetV3-Small e un modulo di inferenza on-device tramite ONNX Runtime Web (backend WASM, adatto come prima strada per Safari iOS). Lo scanner può mostrare le previsioni del classificatore per un massimo di 12 aree candidate; le previsioni sono suggerimenti e non vengono inserite automaticamente nell'inventario.
+
+### Baseline ML verificata
+
+- Dataset: `pvrancx/legobricks`, campione di render sintetici.
+- Classi effettivamente raccolte: 129.
+- Test: 258 immagini sintetiche.
+- Top-1: 33,72%; Top-5: 65,12%; macro F1: 29,52%.
+- ONNX: grafo valido; accordo delle predizioni PyTorch/ONNX 100% su 16 immagini, errore assoluto massimo dei logit 0,000113.
+- Latenza misurata sul runner CPU: circa 5,26 ms per immagine, esclusi preprocessing e browser.
+
+Questi numeri descrivono soltanto una baseline su render sintetici e non stimano la precisione sulle fotografie reali o su iPhone. Lo split è a livello di immagine e potrebbe contenere viste correlate dello stesso modello 3D in più split. Il modello non è ancora validato su fotografie reali.
+
+### Cosa resta da completare
+
+Il dataset scientifico di Most Wiedzy individuato contiene fotografie reali e render per 431 classi; è stata verificata la risoluzione dei DOI e l'esistenza di endpoint di download. Prima di addestrare e distribuire un secondo modello vanno controllati i termini specifici del dataset e verificato l'archivio scaricato. Il rilevamento multi-pezzo basato su un detector dedicato non è ancora addestrato: la segmentazione attuale è euristica e può unire pezzi a contatto o confondere ombre e sfondo. Il funzionamento fisico su iPhone/Safari non è certificato: la build web è verificata in CI, ma serve un test sul dispositivo reale per misurare latenza, memoria e uso offline.
 
 ## Acquisizione fotografica
 
@@ -23,12 +38,12 @@ npm run build
 ## Roadmap
 
 1. Catalogo geometrico dei pezzi.
-2. Integrare un modello on-device addestrato e validato su foto reali, poi misurare precisione e richiamo su iPhone. Il modello non è incluso in questa versione: il progetto non dispone ancora di pesi addestrati e validati.
+2. Addestrare e valutare un classificatore su fotografie reali indipendenti, dopo aver verificato i termini del dataset.
 3. Inventario con coordinate e maschere.
 4. Generatore vincolato e controllo delle connessioni.
 5. Viewer 3D e istruzioni automatiche.
-6. Localizzatore dei pezzi nella foto.
-7. Test offline e ottimizzazione iPhone.
+6. Addestrare e integrare un detector multi-pezzo con bounding box e metriche su foto reali.
+7. Test offline e misure di prestazioni su iPhone/Safari fisico.
 
 Il progetto privilegia elaborazione locale e dipendenze open-source per mantenere il costo di utilizzo a zero. Eventuali servizi gratuiti possono avere limiti del fornitore.
 
