@@ -74,7 +74,7 @@ def inspect(doi: str) -> dict:
     license_snippets = []
     for match in re.finditer(r"(?i)license|licence|creative commons|CC BY", text):
         start, end = max(0, match.start() - 180), min(len(text), match.end() + 260)
-                snippet = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text[start:end])).strip()
+        snippet = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text[start:end])).strip()
         if snippet and snippet not in license_snippets:
             license_snippets.append(snippet)
         if len(license_snippets) >= 12:
