@@ -55,11 +55,29 @@ def inspect(doi: str) -> dict:
         key = (item.get("name") or item.get("property") or "").lower()
         if key in {"citation_title", "citation_doi", "citation_pdf_url", "og:title", "og:url"}:
             metadata.append(item)
+    archive_details = []
+    for candidate in unique[:20]:
+        try:
+            head_request = Request(candidate, method="HEAD", headers={"User-Agent": "LEGO-AI-Builder-Dataset-Research/1.0"})
+            with urlopen(head_request, timeout=30) as archive_response:
+                archive_details.append({
+                    "url": candidate,
+                    "resolved_url": archive_response.geturl(),
+                    "status": archive_response.status,
+                    "content_type": archive_response.headers.get("Content-Type", ""),
+                    "content_length": archive_response.headers.get("Content-Length"),
+                    "content_disposition": archive_response.headers.get("Content-Disposition"),
+                })
+        except Exception as error:
+            archive_details.append({"url": candidate, "head_error": f"{type(error).__name__}: {error}"})
+    license_terms = sorted(set(re.findall(r"(?i)(?:CC[- ]BY(?:[- ]NC)?(?:[- ]SA)?|Creative Commons|license|licence|research or educational purposes)", text)))
     return {
         "doi": doi,
         "final_url": final_url,
         "content_type": content_type,
         "archive_link_candidates": unique[:80],
+        "archive_details": archive_details,
+        "license_terms_seen_in_landing_html": license_terms,
         "metadata": metadata[:40],
         "html_bytes_inspected": len(body),
     }
