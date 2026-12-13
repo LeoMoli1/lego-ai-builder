@@ -4,6 +4,13 @@ on:
     workflows: ["Train LEGO baseline from public dataset"]
     types: [completed]
     branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-trained-model.yml"
+      - "src/App.tsx"
+      - "src/lib/legoModel.ts"
+      - "package.json"
 
 permissions:
   actions: read
@@ -17,7 +24,7 @@ concurrency:
 
 jobs:
   publish:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout app
@@ -27,7 +34,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: lego-hf-baseline
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id || '49150895041' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           path: model-artifact
