@@ -82,7 +82,8 @@ def main():
     if not download_url:
         raise RuntimeError(f"No public download endpoint found for DOI {args.doi} ({landing_url})")
 
-    with tempfile.NamedTemporaryFile(prefix="lego-dataset-", suffix=".zip", dir=args.archive.parent if args.archive.parent.exists() else None, delete=False) as tmp:
+    args.archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix="lego-dataset-", suffix=".zip", dir=args.archive.parent, delete=False) as tmp:
         temp_path = Path(tmp.name)
     try:
         size = download(download_url, temp_path)
