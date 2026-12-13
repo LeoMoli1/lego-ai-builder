@@ -1,0 +1,86 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
+type Part = { id: string; name: string; color: string; quantity: number }
+const KEY = 'lego-ai-builder-inventory-v1'
+const starter: Part[] = [
+  { id: 'p1', name: 'Mattoncino 2×4', color: 'Rosso', quantity: 12 },
+  { id: 'p2', name: 'Mattoncino 2×2', color: 'Blu', quantity: 8 },
+  { id: 'p3', name: 'Piastra 2×4', color: 'Grigio', quantity: 6 },
+]
+const nav: { id: Tab; label: string; icon: string }[] = [
+  { id: 'home', label: 'Home', icon: '⌂' }, { id: 'scanner', label: 'Scanner', icon: '▣' },
+  { id: 'inventory', label: 'Pezzi', icon: '▦' }, { id: 'builds', label: 'Crea', icon: '◇' },
+  { id: 'library', label: 'Libreria', icon: '▤' },
+]
+function readParts(): Part[] {
+  try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) as Part[] : starter } catch { return starter }
+}
+export default function App() {
+  const [tab, setTab] = useState<Tab>('home')
+  const [parts, setParts] = useState<Part[]>(readParts)
+  const [photo, setPhoto] = useState<string | null>(null)
+  const [photoName, setPhotoName] = useState('')
+  const [pieceName, setPieceName] = useState('Mattoncino 2×4')
+  const [pieceColor, setPieceColor] = useState('Rosso')
+  const [pieceQty, setPieceQty] = useState('1')
+  const [category, setCategory] = useState('Tutte')
+  const [notice, setNotice] = useState('La base dell’app è pronta. Il riconoscimento automatico sarà attivato dopo l’integrazione del modello di visione.')
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { localStorage.setItem(KEY, JSON.stringify(parts)) }, [parts])
+  const total = useMemo(() => parts.reduce((sum, p) => sum + p.quantity, 0), [parts])
+  function onPhoto(file?: File) {
+    if (!file) return
+    if (photo) URL.revokeObjectURL(photo)
+    setPhoto(URL.createObjectURL(file)); setPhotoName(file.name)
+    setNotice('Foto acquisita. In questa versione è possibile visualizzarla, ma non viene ancora analizzata automaticamente.')
+  }
+  function addPart() {
+    const qty = Math.max(1, Math.min(999, Number(pieceQty) || 1))
+    setParts(prev => {
+      const found = prev.find(p => p.name === pieceName && p.color === pieceColor)
+      return found ? prev.map(p => p.id === found.id ? { ...p, quantity: p.quantity + qty } : p)
+        : [...prev, { id: crypto.randomUUID(), name: pieceName, color: pieceColor, quantity: qty }]
+    })
+    setPieceQty('1'); setNotice('Pezzi aggiunti all’inventario locale.')
+  }
+  function removePart(id: string) { setParts(prev => prev.filter(p => p.id !== id)) }
+  return <div className="app-shell">
+    <header className="topbar"><div className="brand"><div className="brand-mark">L</div><div><div className="brand-name">LEGO AI BUILDER</div><div className="brand-sub">Il tuo laboratorio creativo</div></div></div><span className="offline-pill"><i/> Locale</span></header>
+    <main className="content">
+      {tab === 'home' && <section className="hero">
+        <div className="eyebrow">IL TUO LABORATORIO LEGO</div><h1>Da pezzi sparsi<br/><span>a nuove idee.</span></h1>
+        <p>Organizza la tua collezione, prepara una scansione e trasforma i tuoi mattoncini in nuove costruzioni.</p>
+        <button className="primary" onClick={() => setTab('scanner')}>Inizia una scansione <span>→</span></button>
+        <div className="hero-art"><div className="brick brick-red"><b/><b/><b/><b/></div><div className="brick brick-blue"><b/><b/></div><div className="brick brick-yellow"><b/><b/><b/></div><div className="brick brick-dark"><b/><b/><b/><b/></div><div className="art-caption">COSTRUISCI SENZA LIMITI</div></div>
+        <div className="stats"><div className="stat"><strong>{total}</strong><span>Pezzi registrati</span></div><div className="stat"><strong>{parts.length}</strong><span>Tipi di pezzo</span></div><div className="stat"><strong>0 €</strong><span>Budget software</span></div></div>
+        <div className="section-head"><div><div className="eyebrow">IL PROSSIMO PASSO</div><h2>Continua da qui</h2></div></div>
+        <div className="quick-grid"><button className="quick-card" onClick={() => setTab('scanner')}><span className="quick-icon">▣</span><b>Scansiona i pezzi</b><small>Acquisisci una fotografia</small><span className="arrow">↗</span></button><button className="quick-card" onClick={() => setTab('inventory')}><span className="quick-icon">▦</span><b>Gestisci inventario</b><small>Controlla i pezzi salvati</small><span className="arrow">↗</span></button></div>
+      </section>}
+      {tab === 'scanner' && <section className="page"><div className="eyebrow">ACQUISIZIONE</div><h1>Scansiona i tuoi<br/><span>mattoncini.</span></h1><p className="lead">Disponi i pezzi su una superficie piana, ben separati e con i dettagli visibili. Una sola foto per sessione.</p>
+        <div className="scan-frame">{photo ? <img src={photo} alt="Fotografia dei mattoncini acquisita"/> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
+        <input ref={inputRef} className="hidden" type="file" accept="image/*" capture="environment" onChange={e => onPhoto(e.target.files?.[0])}/>
+        <button className="primary full" onClick={() => inputRef.current?.click()}>Apri fotocamera / foto <span>→</span></button>
+        {photoName && <div className="file-name">Immagine: {photoName}</div>}
+        <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="tip"><b>Consiglio per una buona foto</b><p>Usa uno sfondo uniforme, luce diffusa e lascia spazio tra i pezzi. Evita sovrapposizioni e ombre forti.</p></div>
+      </section>}
+      {tab === 'inventory' && <section className="page"><div className="eyebrow">COLLEZIONE PERSONALE</div><h1>Il tuo <span>inventario.</span></h1><p className="lead">I dati sono salvati sul dispositivo. Puoi registrare manualmente i pezzi e correggere l’inventario.</p>
+        <div className="inventory-summary"><strong>{total}</strong><span>pezzi totali</span><strong>{parts.length}</strong><span>tipologie</span></div>
+        <div className="panel"><h3>Aggiungi una tipologia</h3><label>Tipo di pezzo<select value={pieceName} onChange={e => setPieceName(e.target.value)}>{['Mattoncino 2×4','Mattoncino 2×2','Mattoncino 1×2','Piastra 2×4','Piastra 2×2','Mattoncino inclinato','Mattoncino forato','Altro / da identificare'].map(x => <option key={x}>{x}</option>)}</select></label>
+          <label>Colore<select value={pieceColor} onChange={e => setPieceColor(e.target.value)}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>Quantità<input type="number" min="1" max="999" value={pieceQty} onChange={e => setPieceQty(e.target.value)}/></label><button className="primary full" onClick={addPart}>Aggiungi all’inventario +</button></div>
+        <div className="section-head"><h2>Pezzi registrati</h2><span className="muted">{parts.length} voci</span></div>
+        <div className="part-list">{parts.map(p => <div className="part-row" key={p.id}><div className={`swatch ${p.color.toLowerCase()}`}/><div className="part-info"><b>{p.name}</b><small>{p.color}</small></div><strong>×{p.quantity}</strong><button className="remove" aria-label={`Rimuovi ${p.name}`} onClick={() => removePart(p.id)}>×</button></div>)}</div>
+        {parts.length === 0 && <div className="empty">Ancora nessun pezzo. Aggiungi la prima tipologia qui sopra.</div>}
+      </section>}
+      {tab === 'builds' && <section className="page"><div className="eyebrow">MOTORE DI COSTRUZIONE</div><h1>Che cosa <span>creiamo?</span></h1><p className="lead">Qui definiremo le preferenze per le future proposte del generatore geometrico.</p>
+        <div className="panel"><h3>Categoria</h3><div className="choice-grid">{['Tutte','Veicoli','Robot','Edifici','Astronavi','Oggetti'].map(c => <button key={c} className={category===c?'choice active':'choice'} onClick={() => setCategory(c)}>{c}</button>)}</div>
+          <h3>Obiettivo di utilizzo</h3><p className="muted">Potrai scegliere se utilizzare più pezzi possibile oppure privilegiare un modello compatto.</p>
+          <div className="notice"><b>Generazione non ancora attiva</b><p>Prima completeremo il catalogo geometrico e i controlli di connessione. Non mostriamo modelli dimostrativi spacciandoli per costruzioni realizzabili.</p></div><button className="secondary full" onClick={() => setNotice(`Preferenza salvata per la categoria: ${category}.`)}>Salva preferenza</button>
+        </div></section>}
+      {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
+    </main>
+    <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.1.0</footer>
+  </div>
+}
