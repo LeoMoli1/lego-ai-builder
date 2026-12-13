@@ -120,3 +120,25 @@ The detector can initialize from COCO-pretrained Faster R-CNN weights with `--pr
 A guided notebook is available at [LEGO_AI_Builder_Colab_Training.ipynb](./LEGO_AI_Builder_Colab_Training.ipynb). Open it in Google Colab and select a GPU runtime. The classification path requires the MostWiedzy classification ZIP (DOI `10.34808/rcza-jy08`); the optional detector path requires the separately published tagged-image ZIP (DOI `10.34808/anq4-rn44`). The notebook prepares the real-photo split, audits it, trains MobileNetV3-Small, evaluates the held-out split, exports/checks ONNX and compares PyTorch/ONNX logits. It can also convert VOC annotations and train a one-class Faster R-CNN detector. The detector locates pieces but does not identify their part IDs. The final package contains model artifacts and reports, not the source datasets.
 
 Colab GPU availability and session duration depend on Google's current account/runtime limits. A successful Colab run is still not an iPhone benchmark. The notebook intentionally does not upload the dataset or trained weights to the public repository.
+
+
+## Automatic training without user uploads
+
+The repository includes an automatic baseline pipeline for the public Hugging Face dataset `pvrancx/legobricks`. It streams a bounded sample, writes a balanced ImageFolder subset, trains MobileNetV3-Small with ImageNet initialization on a GitHub-hosted CPU runner, evaluates a held-out synthetic-render split, exports ONNX and checks PyTorch/ONNX numerical parity. The workflow runs automatically when the ML pipeline files change and publishes the checkpoint, ONNX model and reports as a GitHub Actions artifact.
+
+Dataset page: https://huggingface.co/datasets/pvrancx/legobricks. Its card declares Apache-2.0 and describes 400,000 synthetic renders across 1,000 part IDs, while the live viewer currently reports 216 label classes. The preparation script therefore enumerates the actual labels from streamed records and records the observed class count in its manifest rather than assuming either figure is correct.
+
+Run locally:
+
+```bash
+python -m pip install datasets pillow
+python ml/prepare_hf_subset.py --output data/hf-legobricks
+python -m pip install -r ml/requirements.txt
+python ml/train_classifier.py --data data/hf-legobricks --output ml/runs/hf-legobricks-baseline --epochs 4 --batch-size 64 --pretrained --freeze-backbone-epochs 1 --patience 2
+python ml/evaluate_classifier.py --checkpoint ml/runs/hf-legobricks-baseline/best.pt --test data/hf-legobricks/test --output ml/runs/hf-legobricks-baseline/evaluation.json
+python -m pip install onnx onnxruntime
+python ml/export_onnx.py --checkpoint ml/runs/hf-legobricks-baseline/best.pt --output ml/runs/hf-legobricks-baseline/lego-classifier.onnx
+python ml/validate_onnx.py --checkpoint ml/runs/hf-legobricks-baseline/best.pt --onnx ml/runs/hf-legobricks-baseline/lego-classifier.onnx --test data/hf-legobricks/test --output ml/runs/hf-legobricks-baseline/onnx-validation.json
+```
+
+Important limitations: this is a small, synthetic-render baseline. The split is image-level, so different views of the same 3D part may appear across splits. Its metrics do not estimate performance on real photos, crowded scenes, color identification, or iPhone Safari. The workflow's ONNX parity check validates numerical consistency on the runner only. The detector and on-device inference are still separate future milestones.
