@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "LEGO AI Builder",
+  "short_name": "LEGO Builder",
+  "description": "Scansiona i tuoi mattoncini e organizza le tue costruzioni.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f8",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
