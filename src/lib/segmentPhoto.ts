@@ -7,7 +7,7 @@ export type DetectedRegion = {
   area: number
 }
 
-export async function detectForegroundRegions(blob: Blob): Promise<DetectedRegion[]> {
+export async function detectForegroundRegions(blob: Blob, threshold = 48, minAreaFraction = 0.00035): Promise<DetectedRegion[]> {
   const url = URL.createObjectURL(blob)
   try {
     const image = new Image()
@@ -47,11 +47,11 @@ export async function detectForegroundRegions(blob: Blob): Promise<DetectedRegio
     for (let p = 0; p < total; p++) {
       const i = p * 4
       const distance = Math.sqrt((pixels[i] - bg[0]) ** 2 + (pixels[i + 1] - bg[1]) ** 2 + (pixels[i + 2] - bg[2]) ** 2)
-      if (distance > 48) mask[p] = 1
+      if (distance > threshold) mask[p] = 1
     }
     const visited = new Uint8Array(total)
     const regions: DetectedRegion[] = []
-    const minArea = Math.max(5, Math.floor(total * 0.00035))
+    const minArea = Math.max(3, Math.floor(total * minAreaFraction))
     const maxArea = Math.floor(total * 0.45)
     for (let start = 0; start < total; start++) {
       if (!mask[start] || visited[start]) continue
