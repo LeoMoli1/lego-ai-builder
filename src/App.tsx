@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PART_CATALOG } from './data/partsCatalog'
+import { deleteScan, getScan, listScans, preprocessPhoto, saveScan, type SavedScan } from './lib/photoStore'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
@@ -18,6 +19,8 @@ export default function App() {
   const [parts, setParts] = useState<Part[]>(readParts)
   const [photo, setPhoto] = useState<string | null>(null)
   const [photoName, setPhotoName] = useState('')
+  const [scans, setScans] = useState<Omit<SavedScan, 'blob'>[]>([])
+  const [scanBusy, setScanBusy] = useState(false)
   const [pieceName, setPieceName] = useState(PART_CATALOG[0].name)
   const [pieceColor, setPieceColor] = useState('Rosso')
   const [pieceQty, setPieceQty] = useState('1')
@@ -26,12 +29,37 @@ export default function App() {
   const [notice, setNotice] = useState('La base dell’app è pronta. Il riconoscimento automatico sarà attivato dopo l’integrazione del modello di visione.')
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(parts)) }, [parts])
+  useEffect(() => { listScans().then(setScans).catch(() => setNotice('Archivio foto non disponibile in questo browser.')) }, [])
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo) }, [photo])
   const total = useMemo(() => parts.reduce((sum, p) => sum + p.quantity, 0), [parts])
-  function onPhoto(file?: File) {
+  async function onPhoto(file?: File) {
     if (!file) return
+    setScanBusy(true)
+    try {
+      const processed = await preprocessPhoto(file)
+      const scan: SavedScan = { id: crypto.randomUUID(), name: file.name, createdAt: Date.now(), width: processed.width, height: processed.height, blob: processed.blob }
+      await saveScan(scan)
+      if (photo) URL.revokeObjectURL(photo)
+      setPhoto(URL.createObjectURL(processed.blob)); setPhotoName(file.name)
+      setScans(await listScans())
+      setNotice(`Foto ottimizzata e salvata sul dispositivo (${processed.width} × ${processed.height} px). Non è ancora stata riconosciuta automaticamente.`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Errore durante l’elaborazione della foto.')
+    } finally {
+      setScanBusy(false)
+    }
+  }
+  async function openSavedScan(id: string) {
+    const scan = await getScan(id)
+    if (!scan) return
     if (photo) URL.revokeObjectURL(photo)
-    setPhoto(URL.createObjectURL(file)); setPhotoName(file.name)
-    setNotice('Foto acquisita. In questa versione è possibile visualizzarla, ma non viene ancora analizzata automaticamente.')
+    setPhoto(URL.createObjectURL(scan.blob)); setPhotoName(scan.name)
+    setNotice('Immagine recuperata dall’archivio locale. Il riconoscimento automatico non è ancora attivo.')
+  }
+  async function removeSavedScan(id: string) {
+    await deleteScan(id)
+    setScans(await listScans())
+    setNotice('Foto eliminata dall’archivio locale.')
   }
   function addPart() {
     const qty = Math.max(1, Math.min(999, Number(pieceQty) || 1))
@@ -67,9 +95,11 @@ export default function App() {
       {tab === 'scanner' && <section className="page"><div className="eyebrow">ACQUISIZIONE</div><h1>Scansiona i tuoi<br/><span>mattoncini.</span></h1><p className="lead">Disponi i pezzi su una superficie piana, ben separati e con i dettagli visibili. Una sola foto per sessione.</p>
         <div className="scan-frame">{photo ? <img src={photo} alt="Fotografia dei mattoncini acquisita"/> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
         <input ref={inputRef} className="hidden" type="file" accept="image/*" capture="environment" onChange={e => onPhoto(e.target.files?.[0])}/>
-        <button className="primary full" onClick={() => inputRef.current?.click()}>Apri fotocamera / foto <span>→</span></button>
+        <button className="primary full" disabled={scanBusy} onClick={() => inputRef.current?.click()}>{scanBusy ? "Elaborazione locale…" : "Apri fotocamera / foto"} <span>→</span></button>
         {photoName && <div className="file-name">Immagine: {photoName}</div>}
-        <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="tip"><b>Consiglio per una buona foto</b><p>Usa uno sfondo uniforme, luce diffusa e lascia spazio tra i pezzi. Evita sovrapposizioni e ombre forti.</p></div>
+        <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="section-head"><h2>Scansioni salvate</h2><span className="muted">{scans.length} foto</span></div>
+        {scans.length > 0 ? <div className="scan-history">{scans.map(scan => <div className="scan-history-row" key={scan.id}><button className="scan-history-open" onClick={() => void openSavedScan(scan.id)}><b>{scan.name}</b><small>{new Date(scan.createdAt).toLocaleString('it-IT')} · {scan.width} × {scan.height}px</small></button><button className="remove" aria-label="Elimina scansione" onClick={() => void removeSavedScan(scan.id)}>×</button></div>)}</div> : <div className="empty">Le foto elaborate appariranno qui e resteranno sul dispositivo.</div>}
+        <div className="tip"><b>Consiglio per una buona foto</b><p>Usa uno sfondo uniforme, luce diffusa e lascia spazio tra i pezzi. Evita sovrapposizioni e ombre forti.</p></div>
       </section>}
       {tab === 'inventory' && <section className="page"><div className="eyebrow">COLLEZIONE PERSONALE</div><h1>Il tuo <span>inventario.</span></h1><p className="lead">I dati sono salvati sul dispositivo. Puoi registrare manualmente i pezzi usando il primo catalogo geometrico locale.</p>
         <div className="inventory-summary"><strong>{total}</strong><span>pezzi totali</span><strong>{parts.length}</strong><span>tipologie</span></div>
@@ -91,6 +121,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.3.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.4.0</footer>
   </div>
 }
