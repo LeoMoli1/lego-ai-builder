@@ -12,6 +12,7 @@ import random
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from PIL import Image
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -52,6 +53,8 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--train", type=float, default=0.8)
     parser.add_argument("--val", type=float, default=0.1)
+    parser.add_argument("--max-images", type=int, default=0, help="Optional deterministic cap on annotated images; 0 keeps all")
+    parser.add_argument("--max-side", type=int, default=1024, help="Resize images so the longest side is at most this many pixels")
     args = parser.parse_args()
 
     if not args.source.is_dir():
@@ -71,6 +74,8 @@ def main():
 
     rng = random.Random(args.seed)
     rng.shuffle(pairs)
+    if args.max_images > 0:
+        pairs = pairs[:args.max_images]
     if len(pairs) < 3:
         raise SystemExit("At least 3 annotated image/XML pairs are required for train/val/test splits.")
     train_end = min(max(1, round(len(pairs) * args.train)), len(pairs) - 2)
@@ -99,7 +104,14 @@ def main():
             if not boxes:
                 empty += 1
             name = f"{split}_{index:06d}{image_path.suffix.lower()}"
-            shutil.copy2(image_path, image_dir / name)
+            target_image = image_dir / name
+            with Image.open(image_path) as source_image:
+                image = source_image.convert("RGB")
+                if args.max_side > 0 and max(image.size) > args.max_side:
+                    scale = args.max_side / max(image.size)
+                    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+                    image = image.resize(size, Image.Resampling.LANCZOS)
+                image.save(target_image, quality=90, optimize=True)
             label_text = "".join(
                 "0 " + " ".join(f"{value:.6f}" for value in box) + "\n"
                 for box in boxes
@@ -117,6 +129,7 @@ def main():
     )
     (args.output / "data.yaml").write_text(yaml_text, encoding="utf-8")
     print(f"Converted {copied} image/XML pairs; {empty} images had no valid boxes.")
+    print(f"Input pairs selected: {len(pairs)}; maximum image side: {args.max_side}px.")
     print(f"Dataset config: {args.output / 'data.yaml'}")
     print("Review the split and labels before training; this script does not assess annotation quality.")
 
