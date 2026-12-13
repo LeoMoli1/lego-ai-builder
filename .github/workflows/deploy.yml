@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/train_classifier.py ml/train_detector.py ml/export_onnx.py
+      - run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/audit_dataset.py ml/train_classifier.py ml/train_detector.py ml/export_onnx.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
