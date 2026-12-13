@@ -4,7 +4,7 @@ import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
 import { detectForegroundRegions } from './lib/segmentPhoto'
 import { analyzeRegionHints } from './lib/regionAnalysis'
-import { classifyRegion } from './lib/legoModel'
+import { classifyRegions } from './lib/legoModel'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
@@ -71,9 +71,8 @@ export default function App() {
       const blob = await response.blob()
       const found = await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
       const hints = await analyzeRegionHints(blob, found)
-      const modelPredictions = await Promise.all(found.map(async region => {
-        try { return await classifyRegion(blob, region) } catch { return null }
-      }))
+      // Limit the first on-device pass to the 12 largest candidate regions to keep iPhone memory use predictable.
+      const modelPredictions = await classifyRegions(blob, found.slice(0, 12)).catch(() => [])
       const modelCount = modelPredictions.filter(Boolean).length
       const reviewed: SavedRegionAnnotation[] = found.map((region, index) => ({
         ...region,
@@ -84,8 +83,8 @@ export default function App() {
         suggestedColor: hints[index]?.suggestedColor ?? 'Altro',
         colorConfidence: hints[index]?.colorConfidence ?? 0,
         shapeConfidence: hints[index]?.shapeConfidence ?? 0,
-        modelLabel: modelPredictions[index]?.label,
-        modelConfidence: modelPredictions[index]?.confidence,
+        modelLabel: index < 12 ? modelPredictions[index]?.label : undefined,
+        modelConfidence: index < 12 ? modelPredictions[index]?.confidence : undefined,
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
