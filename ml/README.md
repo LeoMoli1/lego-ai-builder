@@ -29,6 +29,16 @@ All three splits must contain the same class folders. Prefer the real-photo clas
 
 Before training, inspect the class mapping and remove incorrect crops. Keep near-duplicate images and photos from the same capture session in only one split. The final test split should contain real photographs that are never used for training, augmentation, threshold selection, or model selection.
 
+## Audit before training
+
+Run the integrity audit after preparing the split and before training:
+
+```bash
+python ml/audit_dataset.py --data data/lego-classification --output ml/runs/dataset-audit.json --fail-on-leakage
+```
+
+It checks class-folder consistency, unreadable images and exact SHA256 duplicates within/across splits. A non-zero exit code indicates a structural problem or, when `--fail-on-leakage` is set, exact duplicate leakage across splits. A clean report does **not** rule out perceptual duplicates or photos from the same capture session; group those manually and keep a separate real-world test set.
+
 ## Train
 
 Install dependencies. Choose a PyTorch build for your machine from the official PyTorch installation selector, then install the remaining packages:
@@ -38,7 +48,7 @@ python -m pip install -r ml/requirements.txt
 python ml/train_classifier.py --data data/lego-classification --epochs 30 --batch-size 32
 ```
 
-The script automatically selects CUDA, Apple Silicon MPS, or CPU. It writes the best validation checkpoint, class mapping and test metrics to `ml/runs/lego-mobilenet-v1/`. Training from scratch may take a long time on CPU; a GPU is recommended for the full 447-class dataset.
+The script automatically selects CUDA, Apple Silicon MPS, or CPU. It writes the best validation checkpoint, class mapping and test metrics to `ml/runs/lego-mobilenet-v1/`. Training from scratch may take a long time on CPU; a GPU is recommended for the full dataset.
 
 ## Export for browser inference
 
@@ -67,17 +77,15 @@ Research reference: Boiński, *Photos and rendered images of LEGO bricks*, Scien
 
 The article describes multiple distinct datasets hosted by Most Wiedzy. Verify the terms for the specific data record and any third-party materials before downloading, training, redistributing images or publishing model weights. Do not assume the article's publication license automatically governs every asset in every linked dataset.
 
-
 ## Prepare the published classification archive
 
-The paper describes a classification archive with 447 part-ID folders and separate `photos/` and `renders/` directories. For the first baseline, prepare **real photos only**:
+The paper describes a classification archive with part-ID folders and separate `photos/` and `renders/` directories. For the first baseline, prepare **real photos only**:
 
 ```bash
 python ml/prepare_classification.py --source /path/to/extracted/archive --source-kind photos --output data/lego-classification
 ```
 
-The script performs exact-file SHA256 de-duplication, keeps classes with at least three images, and creates deterministic stratified train/validation/test folders. It does not claim to detect perceptual duplicates or separate capture sessions. Inspect `manifest.json` and the resulting split before training. Do not mix renders into the real-photo test split.
-
+The script performs exact-file SHA256 de-duplication, keeps classes with at least three images, and creates deterministic stratified train/validation/test folders. It does not claim to detect perceptual duplicates or separate capture sessions. Inspect `manifest.json` and the audit report before training. Do not mix renders into the real-photo test split.
 
 ## Train the one-class detector
 
