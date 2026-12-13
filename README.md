@@ -2,9 +2,9 @@
 
 Applicazione iPhone-first per catalogare mattoncini LEGO e, nelle fasi successive, generare costruzioni MOC con istruzioni.
 
-## Stato attuale — 0.5.0
+## Stato attuale — 0.6.0
 
-La versione include interfaccia responsive, acquisizione fotografica, ridimensionamento e conversione JPEG sul dispositivo, analisi preliminare locale delle aree in primo piano con riquadri sovrapposti, archivio persistente delle scansioni in IndexedDB, inventario locale con ricerca, quantità modificabili ed esportazione JSON, oltre a un primo catalogo geometrico locale di 15 profili generici. Le immagini non vengono inviate a un server. Il catalogo descrive dimensioni in stud e plate, ma non è ancora un database completo di codici LEGO ufficiali. L’analisi delle aree usa una soglia di contrasto rispetto allo sfondo e non riconosce né classifica i mattoncini: pezzi a contatto possono essere rilevati come un’unica regione e ombre/sfondi non uniformi possono produrre falsi risultati. Il riconoscimento automatico dei tipi di pezzo e la generazione geometrica non sono ancora implementati.
+La versione include interfaccia responsive, acquisizione fotografica, ridimensionamento e conversione JPEG sul dispositivo, analisi preliminare locale delle aree in primo piano con soglia di contrasto e dimensione minima regolabili, riquadri sovrapposti, archivio persistente delle scansioni in IndexedDB, inventario locale con ricerca, quantità modificabili ed esportazione JSON, oltre a un primo catalogo geometrico locale di 15 profili generici. Le immagini non vengono inviate a un server. Il catalogo descrive dimensioni in stud e plate, ma non è ancora un database completo di codici LEGO ufficiali. L’analisi delle aree usa una soglia di contrasto rispetto allo sfondo, regolabile dall’utente insieme alla dimensione minima delle regioni e non riconosce né classifica i mattoncini: pezzi a contatto possono essere rilevati come un’unica regione e ombre/sfondi non uniformi possono produrre falsi risultati. Il riconoscimento automatico dei tipi di pezzo e la generazione geometrica non sono ancora implementati.
 
 ## Avvio locale
 
