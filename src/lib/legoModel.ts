@@ -15,7 +15,7 @@ export type ModelPrediction = {
 let sessionPromise: Promise<{ session: ort.InferenceSession; metadata: ModelMetadata }> | null = null
 
 function modelBase() {
-  return `${import.meta.env.BASE_URL}models/`
+  return new URL(`${import.meta.env.BASE_URL}models/`, window.location.href).toString()
 }
 
 async function loadModel() {
@@ -32,7 +32,7 @@ async function loadModel() {
     throw new Error('Metadati del modello non validi.')
   }
   const bytes = await modelResponse.arrayBuffer()
-  ort.env.wasm.wasmPaths = `${import.meta.env.BASE_URL}ort/`
+  ort.env.wasm.wasmPaths = new URL(`${import.meta.env.BASE_URL}ort/`, window.location.href).toString()
   ort.env.wasm.numThreads = 1
   const session = await ort.InferenceSession.create(bytes, {
     executionProviders: ['wasm'],
