@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { strToU8, zipSync } from 'fflate'
 import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
 import { detectForegroundRegions } from './lib/segmentPhoto'
@@ -25,6 +26,7 @@ export default function App() {
   const [scans, setScans] = useState<Omit<SavedScan, 'blob'>[]>([])
   const [scanBusy, setScanBusy] = useState(false)
   const [analysisBusy, setAnalysisBusy] = useState(false)
+  const [datasetBusy, setDatasetBusy] = useState(false)
   const [regions, setRegions] = useState<SavedRegionAnnotation[]>([])
   const [contrastThreshold, setContrastThreshold] = useState(48)
   const [minRegionSize, setMinRegionSize] = useState(0.00035)
@@ -136,6 +138,80 @@ export default function App() {
     URL.revokeObjectURL(url)
     setNotice(`Esportate ${selected.length} aree selezionate in formato JSON.`)
   }
+  async function exportTrainingDataset() {
+    if (!currentScanId) return
+    const selected = regions.filter(region => region.accepted)
+    if (!selected.length) return
+    setDatasetBusy(true)
+    try {
+      const scan = await getScan(currentScanId)
+      if (!scan) throw new Error('La fotografia non è più disponibile nell’archivio locale.')
+      const sourceUrl = URL.createObjectURL(scan.blob)
+      try {
+        const image = new Image()
+        image.src = sourceUrl
+        await new Promise<void>((resolve, reject) => {
+          image.onload = () => resolve()
+          image.onerror = () => reject(new Error('Impossibile preparare i ritagli della fotografia.'))
+        })
+        const files: Record<string, Uint8Array> = {}
+        const annotations = []
+        for (const region of selected) {
+          const sx = Math.max(0, Math.floor(region.left / 100 * image.naturalWidth))
+          const sy = Math.max(0, Math.floor(region.top / 100 * image.naturalHeight))
+          const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.ceil(region.width / 100 * image.naturalWidth)))
+          const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.ceil(region.height / 100 * image.naturalHeight)))
+          const crop = document.createElement('canvas')
+          const scale = Math.min(1, 512 / Math.max(sw, sh))
+          crop.width = Math.max(1, Math.round(sw * scale))
+          crop.height = Math.max(1, Math.round(sh * scale))
+          const context = crop.getContext('2d')
+          if (!context) throw new Error('Canvas non disponibile per creare il dataset.')
+          context.drawImage(image, sx, sy, sw, sh, 0, 0, crop.width, crop.height)
+          const cropBlob = await new Promise<Blob>((resolve, reject) => crop.toBlob(blob => blob ? resolve(blob) : reject(new Error('Creazione ritaglio non riuscita.')), 'image/jpeg', 0.9))
+          const fileName = `images/scan-${currentScanId.slice(0, 8)}-area-${region.id}.jpg`
+          files[fileName] = new Uint8Array(await cropBlob.arrayBuffer())
+          annotations.push({
+            image: fileName,
+            regionId: region.id,
+            categoryId: region.catalogId,
+            categoryName: PART_CATALOG.find(part => part.id === region.catalogId)?.name ?? 'Non classificato',
+            color: region.color,
+            bboxNormalized: [region.left / 100, region.top / 100, region.width / 100, region.height / 100],
+            colorSuggestion: region.suggestedColor,
+            colorHintScore: region.colorConfidence,
+            shapeSuggestion: region.suggestedCatalogId,
+            shapeHintScore: region.shapeConfidence,
+          })
+        }
+        files['annotations.json'] = strToU8(JSON.stringify({
+          format: 'lego-ai-builder-training-set-v1',
+          createdAt: new Date().toISOString(),
+          sourcePhoto: scan.name,
+          imageWidth: scan.width,
+          imageHeight: scan.height,
+          classes: PART_CATALOG.map(part => ({ id: part.id, name: part.name, category: part.category })),
+          annotations,
+          note: 'Le etichette sono state confermate o corrette manualmente dall’utente. I punteggi dei suggerimenti sono euristiche e non accuratezze di un modello ML.',
+        }, null, 2))
+        const archive = zipSync(files, { level: 6 })
+        const blob = new Blob([archive as unknown as BlobPart], { type: 'application/zip' })
+        const downloadUrl = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = downloadUrl
+        link.download = 'lego-ai-builder-training-dataset.zip'
+        link.click()
+        URL.revokeObjectURL(downloadUrl)
+        setNotice(`Dataset esportato: ${selected.length} ritagli etichettati e un file annotazioni. Può essere usato per preparare un futuro modello, non è ancora un modello addestrato.`)
+      } finally {
+        URL.revokeObjectURL(sourceUrl)
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Esportazione dataset non riuscita.')
+    } finally {
+      setDatasetBusy(false)
+    }
+  }
   async function openSavedScan(id: string) {
     const scan = await getScan(id)
     if (!scan) return
@@ -196,7 +272,7 @@ export default function App() {
             <label className="region-field">Colore<select value={region.color} onChange={e => updateRegion(region.id, { color: e.target.value })}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(color => <option key={color}>{color}</option>)}</select></label>
             <small className="region-hint">Suggerimenti: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>
           </div>)}</div>
-          <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button>
+          <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button><button className="secondary full" onClick={() => void exportTrainingDataset()} disabled={datasetBusy || !regions.some(region => region.accepted)}>{datasetBusy ? "Preparazione dataset…" : "Esporta dataset per addestramento ZIP ↓"}</button>
           <button onClick={() => commitRegions([])}>Nascondi riquadri</button>
         </div>}</>}
         {photoName && <div className="file-name">Immagine: {photoName}</div>}
@@ -224,6 +300,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.8.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.9.0</footer>
   </div>
 }
