@@ -47,18 +47,20 @@ def download(url: str, destination: Path) -> int:
     return total
 
 
-def safe_extract(archive_path: Path, destination: Path) -> int:
+def safe_extract(archive_path: Path, destination: Path, include_dir: str | None = None) -> int:
     root = destination.resolve()
     destination.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive_path) as archive:
         members = archive.infolist()
+        if include_dir:
+            members = [member for member in members if include_dir.casefold() in {part.casefold() for part in Path(member.filename).parts[:-1]}]
         if not members:
-            raise RuntimeError("The dataset ZIP is empty.")
+            raise RuntimeError("The dataset ZIP is empty after applying the selected folder filter.")
         for member in members:
             target = (root / member.filename).resolve()
             if target != root and root not in target.parents:
                 raise RuntimeError(f"Unsafe archive path rejected: {member.filename}")
-        archive.extractall(root)
+        archive.extractall(root, members=members)
         return len(members)
 
 
@@ -67,6 +69,8 @@ def main():
     parser.add_argument("--doi", default="10.34808/arsb-4268")
     parser.add_argument("--archive", type=Path, default=Path("data/mostwiedzy-images-of-lego-bricks.zip"))
     parser.add_argument("--extract-to", type=Path, default=Path("data/mostwiedzy-images-of-lego-bricks"))
+    parser.add_argument("--include-dir", default=None, help="Extract only files under a folder with this name, e.g. photos")
+    parser.add_argument("--delete-archive", action="store_true", help="Delete the downloaded ZIP after successful extraction")
     args = parser.parse_args()
 
     landing_request = Request(f"https://doi.org/{args.doi}", headers={"User-Agent": USER_AGENT})
@@ -95,7 +99,9 @@ def main():
         if temp_path.exists():
             temp_path.unlink()
 
-    member_count = safe_extract(args.archive, args.extract_to)
+    member_count = safe_extract(args.archive, args.extract_to, args.include_dir)
+    if args.delete_archive:
+        args.archive.unlink(missing_ok=True)
     report = {
         "doi": args.doi,
         "landing_page": landing_url,
@@ -103,6 +109,7 @@ def main():
         "archive_bytes": size,
         "extracted_to": str(args.extract_to),
         "archive_members": member_count,
+        "include_dir": args.include_dir,
         "dataset_record_license": "CC BY 4.0 (verified in the Most Wiedzy record metadata)",
         "attribution": "Boiński, T. M. Images of LEGO bricks, Most Wiedzy, DOI 10.34808/arsb-4268.",
     }
