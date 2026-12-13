@@ -7,9 +7,25 @@ export type SavedScan = {
   blob: Blob
 }
 
+export type SavedRegionAnnotation = {
+  id: number
+  left: number
+  top: number
+  width: number
+  height: number
+  area: number
+  accepted: boolean
+  catalogId: string
+  color: string
+  suggestedCatalogId: string
+  suggestedColor: string
+  colorConfidence: number
+}
+
 const DB_NAME = 'lego-ai-builder-db'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE = 'scans'
+const ANNOTATIONS = 'annotations'
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -17,6 +33,7 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' })
+      if (!db.objectStoreNames.contains(ANNOTATIONS)) db.createObjectStore(ANNOTATIONS, { keyPath: 'scanId' })
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error ?? new Error('Impossibile aprire il database locale.'))
@@ -57,18 +74,45 @@ export async function getScan(id: string): Promise<SavedScan | undefined> {
   return item
 }
 
+export async function saveAnnotations(scanId: string, regions: SavedRegionAnnotation[]): Promise<void> {
+  const db = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(ANNOTATIONS, 'readwrite')
+    tx.objectStore(ANNOTATIONS).put({ scanId, regions, updatedAt: Date.now() })
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('Salvataggio annotazioni non riuscito.'))
+    tx.onabort = () => reject(tx.error ?? new Error('Salvataggio annotazioni annullato.'))
+  })
+  db.close()
+}
+
+export async function getAnnotations(scanId: string): Promise<SavedRegionAnnotation[]> {
+  const db = await openDatabase()
+  const regions = await new Promise<SavedRegionAnnotation[]>((resolve, reject) => {
+    const request = db.transaction(ANNOTATIONS, 'readonly').objectStore(ANNOTATIONS).get(scanId)
+    request.onsuccess = () => resolve((request.result?.regions ?? []) as SavedRegionAnnotation[])
+    request.onerror = () => reject(request.error ?? new Error('Lettura annotazioni non riuscita.'))
+  })
+  db.close()
+  return regions
+}
+
 export async function deleteScan(id: string): Promise<void> {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite')
+    const tx = db.transaction([STORE, ANNOTATIONS], 'readwrite')
     tx.objectStore(STORE).delete(id)
+    tx.objectStore(ANNOTATIONS).delete(id)
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error('Eliminazione non riuscita.'))
+    tx.onabort = () => reject(tx.error ?? new Error('Eliminazione annullata.'))
   })
   db.close()
 }
 
 export async function preprocessPhoto(file: File): Promise<{ blob: Blob; width: number; height: number }> {
+  if (!file.type.startsWith('image/')) throw new Error('Seleziona un file immagine valido.')
+  if (file.size > 25 * 1024 * 1024) throw new Error('La foto supera 25 MB. Ridimensionala o scegli un’immagine più leggera.')
   const sourceUrl = URL.createObjectURL(file)
   try {
     const image = new Image()
