@@ -14,6 +14,7 @@ import torch
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models, transforms
+from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
 
 class YoloDetectionDataset(Dataset):
@@ -86,14 +87,23 @@ def evaluate(model, loader, device, score_threshold: float, iou_threshold: float
                 actual_boxes = target["boxes"]
                 overlaps = box_iou(predicted_boxes, actual_boxes)
                 matched_actual = set()
+                # Match highest-confidence detections first; each ground-truth box can match once.
                 for pred_index in range(len(predicted_boxes)):
                     if overlaps.shape[1] == 0:
                         fp += 1
                         continue
-                    best_iou, actual_index = overlaps[pred_index].max(dim=0)
-                    if best_iou.item() >= iou_threshold and int(actual_index) not in matched_actual:
+                    available = [
+                        j for j in range(overlaps.shape[1]) if j not in matched_actual
+                    ]
+                    if not available:
+                        fp += 1
+                        continue
+                    candidate_ious = overlaps[pred_index, available]
+                    best_offset = int(candidate_ious.argmax())
+                    actual_index = available[best_offset]
+                    if candidate_ious[best_offset].item() >= iou_threshold:
                         tp += 1
-                        matched_actual.add(int(actual_index))
+                        matched_actual.add(actual_index)
                     else:
                         fp += 1
                 fn += len(actual_boxes) - len(matched_actual)
@@ -109,17 +119,21 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("ml/runs/lego-detector-v1"))
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=2)
-    parser.add_argument("--learning-rate", type=float, default=0.0005)
+    parser.add_argument("--learning-rate", type=float, default=0.0002)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--score-threshold", type=float, default=0.5)
     parser.add_argument("--iou-threshold", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--pretrained", action="store_true", help="Initialize detector from COCO-pretrained Faster R-CNN weights")
+    parser.add_argument("--freeze-backbone-epochs", type=int, default=0, help="Freeze the feature backbone for the initial epochs")
     args = parser.parse_args()
 
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch-size must be positive")
+    if args.freeze_backbone_epochs < 0:
+        parser.error("--freeze-backbone-epochs cannot be negative")
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
@@ -136,10 +150,20 @@ def main():
     val_loader = DataLoader(val_ds, shuffle=False, **loader_args)
     test_loader = DataLoader(test_ds, shuffle=False, **loader_args)
 
+    detector_weights = (
+        models.detection.FasterRCNN_MobileNet_V3_Large_FPN_Weights.DEFAULT
+        if args.pretrained else None
+    )
     model = models.detection.fasterrcnn_mobilenet_v3_large_fpn(
-        weights=None, weights_backbone=None, num_classes=2,
-        min_size=640, max_size=1024,
-    ).to(device)
+        weights=detector_weights,
+        weights_backbone=None if args.pretrained else None,
+        min_size=640,
+        max_size=1024,
+    )
+    in_features = model.roi_heads.box_predictor.cls_score.in_features
+    model.roi_heads.box_predictor = FastRCNNPredictor(in_features, 2)
+    model = model.to(device)
+
     optimizer = torch.optim.AdamW(
         [parameter for parameter in model.parameters() if parameter.requires_grad],
         lr=args.learning_rate, weight_decay=1e-4,
@@ -149,6 +173,9 @@ def main():
     stale = 0
 
     for epoch in range(1, args.epochs + 1):
+        freeze_backbone = args.pretrained and epoch <= args.freeze_backbone_epochs
+        for parameter in model.backbone.parameters():
+            parameter.requires_grad = not freeze_backbone
         model.train()
         running = 0.0
         steps = 0
@@ -174,6 +201,7 @@ def main():
                 "classes": ["background", "lego_piece"],
                 "score_threshold": args.score_threshold,
                 "iou_threshold": args.iou_threshold,
+                "pretrained_coco_initialization": bool(args.pretrained),
             }, args.output / "best.pt")
             model.to(device)
         else:
@@ -189,7 +217,8 @@ def main():
         "test": test_metrics,
         "test_images": len(test_ds),
         "architecture": checkpoint["architecture"],
-        "warning": "These metrics are valid only for a clean, independent test set. This is a one-class detector, not part-ID recognition.",
+        "pretrained_coco_initialization": checkpoint["pretrained_coco_initialization"],
+        "warning": "These metrics are valid only for a clean, independent test set. This is a one-class detector, not part-ID recognition. Precision/recall/F1 at fixed score and IoU thresholds are not COCO mAP.",
     }
     (args.output / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
