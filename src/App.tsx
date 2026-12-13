@@ -72,6 +72,7 @@ export default function App() {
         suggestedCatalogId: hints[index]?.suggestedCatalogId ?? PART_CATALOG[0].id,
         suggestedColor: hints[index]?.suggestedColor ?? 'Altro',
         colorConfidence: hints[index]?.colorConfidence ?? 0,
+        shapeConfidence: hints[index]?.shapeConfidence ?? 0,
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
@@ -124,7 +125,7 @@ export default function App() {
       note: 'Le aree selezionate sono regioni fotografiche candidate, non pezzi LEGO identificati.',
       totalCandidates: regions.length,
       selectedCount: selected.length,
-      regions: selected.map(({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence }) => ({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence })),
+      regions: selected.map(({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence }) => ({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence })),
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -193,7 +194,7 @@ export default function App() {
             <label className="region-check"><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}%</small></span></label>
             <label className="region-field">Tipo<select value={region.catalogId} onChange={e => updateRegion(region.id, { catalogId: e.target.value })}>{PART_CATALOG.map(part => <option key={part.id} value={part.id}>{part.name}</option>)}</select></label>
             <label className="region-field">Colore<select value={region.color} onChange={e => updateRegion(region.id, { color: e.target.value })}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(color => <option key={color}>{color}</option>)}</select></label>
-            <small className="region-hint">Suggerimento colore: {region.suggestedColor} · affidabilità indicativa {region.colorConfidence}%</small>
+            <small className="region-hint">Suggerimenti: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>
           </div>)}</div>
           <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button>
           <button onClick={() => commitRegions([])}>Nascondi riquadri</button>
