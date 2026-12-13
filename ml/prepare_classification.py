@@ -56,11 +56,11 @@ def main() -> None:
         shutil.rmtree(args.output)
 
     classes: dict[str, list[Path]] = {}
-    seen_hashes: set[str] = set()
     duplicate_count = 0
     invalid_count = 0
     for class_dir in sorted(p for p in source_root.iterdir() if p.is_dir()):
         images: list[Path] = []
+        class_hashes: set[str] = set()
         for path in sorted(class_dir.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
                 continue
@@ -69,10 +69,10 @@ def main() -> None:
             except OSError:
                 invalid_count += 1
                 continue
-            if digest in seen_hashes:
+            if digest in class_hashes:
                 duplicate_count += 1
                 continue
-            seen_hashes.add(digest)
+            class_hashes.add(digest)
             images.append(path)
         if len(images) >= args.min_images_per_class:
             classes[class_dir.name] = images
@@ -105,12 +105,14 @@ def main() -> None:
     for class_name, paths in classes.items():
         rng.shuffle(paths)
         count = len(paths)
-        train_end = max(1, int(count * args.train_ratio))
-        val_end = max(train_end + 1, int(count * (args.train_ratio + args.val_ratio)))
-        val_end = min(val_end, count - 1)
+        train_count = max(1, int(round(count * args.train_ratio)))
+        train_count = min(train_count, count - 2)
+        val_count = max(1, int(round(count * args.val_ratio)))
+        val_count = min(val_count, count - train_count - 1)
+        val_end = train_count + val_count
         partitions = {
-            "train": paths[:train_end],
-            "val": paths[train_end:val_end],
+            "train": paths[:train_count],
+            "val": paths[train_count:val_end],
             "test": paths[val_end:],
         }
         manifest["classes"][class_name] = {}
