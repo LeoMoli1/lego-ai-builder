@@ -1,0 +1,22 @@
+name: Inspect public LEGO dataset access
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ml/inspect_mostwiedzy_record.py"
+      - ".github/workflows/inspect-public-dataset.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Resolve public research dataset records
+        run: python ml/inspect_mostwiedzy_record.py
