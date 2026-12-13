@@ -1,0 +1,105 @@
+name: Train LEGO classifier on real photos
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ml/download_mostwiedzy.py"
+      - "ml/prepare_classification.py"
+      - "ml/train_classifier.py"
+      - "ml/evaluate_classifier.py"
+      - "ml/export_onnx.py"
+      - "ml/validate_onnx.py"
+      - "ml/audit_dataset.py"
+      - ".github/workflows/train-real-photo-classifier.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lego-real-photo-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU machine-learning dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install pillow numpy onnx onnxscript onnxruntime
+
+      - name: Download and extract public real-photo dataset (no user photos)
+        run: |
+          python ml/download_mostwiedzy.py \
+            --doi 10.34808/arsb-4268 \
+            --archive data/mostwiedzy-images-of-lego-bricks.zip \
+            --extract-to data/mostwiedzy-images-of-lego-bricks
+
+      - name: Prepare real-photo classification splits
+        run: |
+          python ml/prepare_classification.py \
+            --source data/mostwiedzy-images-of-lego-bricks \
+            --source-kind photos \
+            --output data/lego-real-photos \
+            --max-images-per-class 80 \
+            --min-images-per-class 3 \
+            --seed 42
+
+      - name: Audit dataset integrity and split leakage
+        run: |
+          python ml/audit_dataset.py \
+            --data data/lego-real-photos \
+            --output ml/runs/lego-real-photo/dataset-audit.json \
+            --fail-on-leakage
+
+      - name: Train MobileNetV3-Small on real photos
+        run: |
+          python ml/train_classifier.py \
+            --data data/lego-real-photos \
+            --output ml/runs/lego-real-photo \
+            --epochs 6 \
+            --batch-size 64 \
+            --pretrained \
+            --freeze-backbone-epochs 1 \
+            --patience 2 \
+            --workers 2 \
+            --seed 42
+
+      - name: Evaluate held-out real-photo test split
+        run: |
+          python ml/evaluate_classifier.py \
+            --checkpoint ml/runs/lego-real-photo/best.pt \
+            --test data/lego-real-photos/test \
+            --output ml/runs/lego-real-photo/evaluation.json \
+            --batch-size 64 \
+            --workers 2
+
+      - name: Export ONNX and validate parity
+        run: |
+          python ml/export_onnx.py \
+            --checkpoint ml/runs/lego-real-photo/best.pt \
+            --output ml/runs/lego-real-photo/lego-classifier.onnx
+          python ml/validate_onnx.py \
+            --checkpoint ml/runs/lego-real-photo/best.pt \
+            --onnx ml/runs/lego-real-photo/lego-classifier.onnx \
+            --test data/lego-real-photos/test \
+            --output ml/runs/lego-real-photo/onnx-validation.json
+
+      - name: Upload real-photo model and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lego-real-photo-baseline
+          path: |
+            ml/runs/lego-real-photo/
+            data/lego-real-photos/manifest.json
+          if-no-files-found: warn
+          retention-days: 30
