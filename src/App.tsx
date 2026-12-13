@@ -234,11 +234,16 @@ export default function App() {
           files[fileName] = new Uint8Array(await cropBlob.arrayBuffer())
           annotations.push({
             image: fileName,
+            imageWidth: crop.width,
+            imageHeight: crop.height,
             regionId: region.id,
             categoryId: region.catalogId,
             categoryName: PART_CATALOG.find(part => part.id === region.catalogId)?.name ?? 'Non classificato',
             color: region.color,
-            bboxNormalized: [region.left / 100, region.top / 100, region.width / 100, region.height / 100],
+            // The exported image is already cropped to this region: its object fills the crop.
+            bboxNormalized: [0, 0, 1, 1],
+            // Keep the original-photo coordinates separately for traceability.
+            sourceBboxNormalized: [region.left / 100, region.top / 100, region.width / 100, region.height / 100],
             colorSuggestion: region.suggestedColor,
             colorHintScore: region.colorConfidence,
             shapeSuggestion: region.suggestedCatalogId,
@@ -246,14 +251,14 @@ export default function App() {
           })
         }
         files['annotations.json'] = strToU8(JSON.stringify({
-          format: 'lego-ai-builder-training-set-v1',
+          format: 'lego-ai-builder-training-set-v2',
           createdAt: new Date().toISOString(),
           sourcePhoto: scan.name,
           imageWidth: scan.width,
           imageHeight: scan.height,
           classes: PART_CATALOG.map(part => ({ id: part.id, name: part.name, category: part.category })),
           annotations,
-          note: 'Le etichette sono state confermate o corrette manualmente dall’utente. I punteggi dei suggerimenti sono euristiche e non accuratezze di un modello ML.',
+          note: 'Ogni file immagine è un ritaglio della singola area annotata, quindi bboxNormalized è riferito al ritaglio. sourceBboxNormalized conserva le coordinate nella foto originale. Le etichette sono state confermate o corrette manualmente dall’utente. I punteggi dei suggerimenti sono euristiche e non accuratezze di un modello ML.',
         }, null, 2))
         const archive = zipSync(files, { level: 6 })
         const blob = new Blob([archive as unknown as BlobPart], { type: 'application/zip' })
