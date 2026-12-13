@@ -36,6 +36,7 @@ def main() -> None:
     parser.add_argument("--source-kind", choices=("photos", "renders"), default="photos")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--min-images-per-class", type=int, default=3)
+    parser.add_argument("--max-images-per-class", type=int, default=0, help="Optional deterministic cap per class; 0 keeps all images")
     parser.add_argument("--train-ratio", type=float, default=0.8)
     parser.add_argument("--val-ratio", type=float, default=0.1)
     parser.add_argument("--overwrite", action="store_true")
@@ -49,6 +50,8 @@ def main() -> None:
 
     source_root = args.source / args.source_kind
     if not source_root.is_dir():
+        source_root = args.source
+    if not source_root.is_dir():
         parser.error(f"Could not find source directory: {source_root}")
     if args.output.exists() and any(args.output.iterdir()):
         if not args.overwrite:
@@ -58,10 +61,12 @@ def main() -> None:
     classes: dict[str, list[Path]] = {}
     duplicate_count = 0
     invalid_count = 0
-    for class_dir in sorted(p for p in source_root.iterdir() if p.is_dir()):
+    # Some Most Wiedzy archives are nested as category/official_part_id/*.jpg.
+    # Use leaf folders containing images as classes, regardless of the category depth.
+    for class_dir in sorted(p for p in source_root.rglob("*") if p.is_dir()):
         images: list[Path] = []
         class_hashes: set[str] = set()
-        for path in sorted(class_dir.rglob("*")):
+        for path in sorted(class_dir.iterdir()):
             if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
                 continue
             try:
@@ -74,67 +79,25 @@ def main() -> None:
                 continue
             class_hashes.add(digest)
             images.append(path)
-        if len(images) >= args.min_images_per_class:
-            classes[class_dir.name] = images
+        if images:
+            classes.setdefault(class_dir.name, []).extend(images)
 
-    if len(classes) < 2:
-        parser.error(
-            "Fewer than two classes have enough images. Check the extracted archive and --source-kind."
-        )
+    for class_name, images in list(classes.items()):
+        # Remove duplicates across category paths for the same part ID.
+        unique_images = []
+        seen_hashes = set()
+        for path in images:
+            digest = sha256(path)
+            if digest not in seen_hashes:
+                seen_hashes.add(digest)
+                unique_images.append(path)
+            else:
+                duplicate_count += 1
+        images = unique_images
+        if args.max_images_per_class > 0 and len(images) > args.max_images_per_class:
+            random.Random(f"{args.seed}:{class_name}").shuffle(images)
+            images = images[:args.max_images_per_class]
+        classes[class_name] = images
 
-    rng = random.Random(args.seed)
-    manifest = {
-        "format": "lego-ai-builder-classification-split-v1",
-        "source_kind": args.source_kind,
-        "seed": args.seed,
-        "ratios": {"train": args.train_ratio, "val": args.val_ratio, "test": test_ratio},
-        "classes": {},
-        "excluded_classes": sorted(
-            p.name for p in source_root.iterdir()
-            if p.is_dir() and p.name not in classes
-        ),
-        "exact_duplicates_removed": duplicate_count,
-        "unreadable_files": invalid_count,
-        "warning": (
-            "Random per-image splits do not guarantee separation of near-duplicates or capture sessions. "
-            "Review groups and preserve a separate real-world test set before claiming generalization."
-        ),
-    }
+    classes = {name: images for name, images in classes.items() if len(images) >= args.min_images_per_class}
 
-    totals = defaultdict(int)
-    for class_name, paths in classes.items():
-        rng.shuffle(paths)
-        count = len(paths)
-        train_count = max(1, int(round(count * args.train_ratio)))
-        train_count = min(train_count, count - 2)
-        val_count = max(1, int(round(count * args.val_ratio)))
-        val_count = min(val_count, count - train_count - 1)
-        val_end = train_count + val_count
-        partitions = {
-            "train": paths[:train_count],
-            "val": paths[train_count:val_end],
-            "test": paths[val_end:],
-        }
-        manifest["classes"][class_name] = {}
-        for split, split_paths in partitions.items():
-            destination = args.output / split / class_name
-            destination.mkdir(parents=True, exist_ok=True)
-            for index, src in enumerate(split_paths):
-                target = destination / f"{index:06d}{src.suffix.lower()}"
-                shutil.copy2(src, target)
-            manifest["classes"][class_name][split] = len(split_paths)
-            totals[split] += len(split_paths)
-
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(json.dumps({
-        "classes": len(classes),
-        "images": dict(totals),
-        "exact_duplicates_removed": duplicate_count,
-        "unreadable_files": invalid_count,
-        "output": str(args.output),
-    }, indent=2))
-
-
-if __name__ == "__main__":
-    main()
