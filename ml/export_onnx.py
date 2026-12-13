@@ -37,6 +37,7 @@ def main() -> None:
         dynamic_axes={"image": {0: "batch"}, "logits": {0: "batch"}},
         opset_version=args.opset,
         do_constant_folding=True,
+        dynamo=False,  # use the stable TorchScript exporter; avoids onnxscript dependency
     )
     metadata = {
         "architecture": checkpoint.get("architecture", "mobilenet_v3_small"),
