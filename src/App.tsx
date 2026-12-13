@@ -361,6 +361,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 1.0.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 1.0.0 · scansione assistita</footer>
   </div>
 }
