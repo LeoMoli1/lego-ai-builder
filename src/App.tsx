@@ -4,6 +4,7 @@ import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
 import { detectForegroundRegions } from './lib/segmentPhoto'
 import { analyzeRegionHints } from './lib/regionAnalysis'
+import { classifyRegion } from './lib/legoModel'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
@@ -70,6 +71,10 @@ export default function App() {
       const blob = await response.blob()
       const found = await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
       const hints = await analyzeRegionHints(blob, found)
+      const modelPredictions = await Promise.all(found.map(async region => {
+        try { return await classifyRegion(blob, region) } catch { return null }
+      }))
+      const modelCount = modelPredictions.filter(Boolean).length
       const reviewed: SavedRegionAnnotation[] = found.map((region, index) => ({
         ...region,
         accepted: true,
@@ -79,10 +84,12 @@ export default function App() {
         suggestedColor: hints[index]?.suggestedColor ?? 'Altro',
         colorConfidence: hints[index]?.colorConfidence ?? 0,
         shapeConfidence: hints[index]?.shapeConfidence ?? 0,
+        modelLabel: modelPredictions[index]?.label,
+        modelConfidence: modelPredictions[index]?.confidence,
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
-      setNotice(found.length ? `Analisi preliminare: individuate ${found.length} aree candidate. I riquadri non sono identificazioni certe di mattoncini.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
+      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${modelCount ? `Il classificatore AI ha prodotto ${modelCount} suggerimenti da verificare.` : 'Modello AI non disponibile: restano attivi i suggerimenti locali.'} Nessuna previsione va considerata certa senza verifica.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
@@ -336,7 +343,7 @@ export default function App() {
             <label className="region-check"><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}%</small></span></label>
             <label className="region-field">Tipo<select value={region.catalogId} onChange={e => updateRegion(region.id, { catalogId: e.target.value })}>{PART_CATALOG.map(part => <option key={part.id} value={part.id}>{part.name}</option>)}</select></label>
             <label className="region-field">Colore<select value={region.color} onChange={e => updateRegion(region.id, { color: e.target.value })}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(color => <option key={color}>{color}</option>)}</select></label>
-            <small className="region-hint">Suggerimenti: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>
+            <small className="region-hint">Suggerimenti locali: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>{region.modelLabel && <small className="region-hint">Classificatore AI: {region.modelLabel} ({region.modelConfidence}%). Verifica il risultato.</small>}
           </div>)}</div>
           <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button><button className="secondary full" onClick={() => void exportTrainingDataset()} disabled={datasetBusy || !regions.some(region => region.accepted)}>{datasetBusy ? "Preparazione dataset…" : "Esporta dataset per addestramento ZIP ↓"}</button>
           <button onClick={() => commitRegions([])}>Nascondi riquadri</button>
