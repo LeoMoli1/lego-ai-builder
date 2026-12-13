@@ -71,9 +71,11 @@ def main():
 
     rng = random.Random(args.seed)
     rng.shuffle(pairs)
-    train_end = max(1, int(len(pairs) * args.train))
-    val_end = max(train_end + 1, int(len(pairs) * (args.train + args.val)))
-    val_end = min(val_end, len(pairs) - 1) if len(pairs) > 2 else len(pairs)
+    if len(pairs) < 3:
+        raise SystemExit("At least 3 annotated image/XML pairs are required for train/val/test splits.")
+    train_end = min(max(1, round(len(pairs) * args.train)), len(pairs) - 2)
+    val_count = max(1, round(len(pairs) * args.val))
+    val_end = min(train_end + val_count, len(pairs) - 1)
     splits = {
         "train": pairs[:train_end],
         "val": pairs[train_end:val_end],
