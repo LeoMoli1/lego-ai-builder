@@ -23,7 +23,7 @@ export default function App() {
   const [scans, setScans] = useState<Omit<SavedScan, 'blob'>[]>([])
   const [scanBusy, setScanBusy] = useState(false)
   const [analysisBusy, setAnalysisBusy] = useState(false)
-  const [regions, setRegions] = useState<DetectedRegion[]>([])
+  const [regions, setRegions] = useState<(DetectedRegion & { accepted: boolean })[]>([])
   const [contrastThreshold, setContrastThreshold] = useState(48)
   const [minRegionSize, setMinRegionSize] = useState(0.00035)
   const [pieceName, setPieceName] = useState(PART_CATALOG[0].name)
@@ -61,11 +61,34 @@ export default function App() {
       const response = await fetch(photo)
       const blob = await response.blob()
       const found = await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
-      setRegions(found)
+      setRegions(found.map(region => ({ ...region, accepted: true })))
       setNotice(found.length ? `Analisi preliminare: individuate ${found.length} aree candidate. I riquadri non sono identificazioni certe di mattoncini.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
+  }
+  function toggleRegion(id: number) {
+    setRegions(prev => prev.map(region => region.id === id ? { ...region, accepted: !region.accepted } : region))
+  }
+  function exportAnnotations() {
+    const selected = regions.filter(region => region.accepted)
+    const payload = {
+      format: 'lego-ai-builder-photo-annotations-v1',
+      photoName,
+      exportedAt: new Date().toISOString(),
+      note: 'Le aree selezionate sono regioni fotografiche candidate, non pezzi LEGO identificati.',
+      totalCandidates: regions.length,
+      selectedCount: selected.length,
+      regions: selected.map(({ id, left, top, width, height, area }) => ({ id, left, top, width, height, area })),
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'lego-ai-builder-annotazioni.json'
+    a.click()
+    URL.revokeObjectURL(url)
+    setNotice(`Esportate ${selected.length} aree selezionate in formato JSON.`)
   }
   async function openSavedScan(id: string) {
     const scan = await getScan(id)
@@ -111,10 +134,16 @@ export default function App() {
         <div className="quick-grid"><button className="quick-card" onClick={() => setTab('scanner')}><span className="quick-icon">▣</span><b>Scansiona i pezzi</b><small>Acquisisci una fotografia</small><span className="arrow">↗</span></button><button className="quick-card" onClick={() => setTab('inventory')}><span className="quick-icon">▦</span><b>Gestisci inventario</b><small>Controlla i pezzi salvati</small><span className="arrow">↗</span></button></div>
       </section>}
       {tab === 'scanner' && <section className="page"><div className="eyebrow">ACQUISIZIONE</div><h1>Scansiona i tuoi<br/><span>mattoncini.</span></h1><p className="lead">Disponi i pezzi su una superficie piana, ben separati e con i dettagli visibili. Una sola foto per sessione.</p>
-        <div className="scan-frame">{photo ? <div className="scan-image-wrap"><img src={photo} alt="Fotografia dei mattoncini acquisita"/>{regions.map(region => <div key={region.id} className="detection-box" style={{ left: `${region.left}%`, top: `${region.top}%`, width: `${region.width}%`, height: `${region.height}%` }}><span>{region.id}</span></div>)}</div> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
+        <div className="scan-frame">{photo ? <div className="scan-image-wrap"><img src={photo} alt="Fotografia dei mattoncini acquisita"/>{regions.map(region => <div key={region.id} className={region.accepted ? "detection-box accepted" : "detection-box rejected"} style={{ left: `${region.left}%`, top: `${region.top}%`, width: `${region.width}%`, height: `${region.height}%` }}><span>{region.id}</span></div>)}</div> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
         <input ref={inputRef} className="hidden" type="file" accept="image/*" capture="environment" onChange={e => onPhoto(e.target.files?.[0])}/>
         <button className="primary full" disabled={scanBusy} onClick={() => inputRef.current?.click()}>{scanBusy ? "Elaborazione locale…" : "Apri fotocamera / foto"} <span>→</span></button>
-        {photo && <><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary"><b>{regions.length} aree candidate</b><span>Riquadri preliminari: non sono identificazioni di pezzi LEGO. Modifica i parametri e ripeti l’analisi per confrontare il risultato.</span><button onClick={() => setRegions([])}>Nascondi riquadri</button></div>}</>}
+        {photo && <><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
+          <b>{regions.filter(region => region.accepted).length} aree selezionate su {regions.length}</b>
+          <span>Controlla ogni riquadro: seleziona solo le regioni che corrispondono visivamente a un pezzo. La selezione non equivale a un’identificazione automatica.</span>
+          <div className="annotation-actions"><button onClick={() => setRegions(prev => prev.map(region => ({ ...region, accepted: true })))}>Seleziona tutte</button><button onClick={() => setRegions(prev => prev.map(region => ({ ...region, accepted: false })))}>Deseleziona tutte</button><button onClick={exportAnnotations} disabled={!regions.some(region => region.accepted)}>Esporta selezionate JSON ↓</button></div>
+          <div className="region-review">{regions.map(region => <label key={region.id} className={region.accepted ? "region-row selected" : "region-row"}><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}% · {region.area} px analizzati</small></span></label>)}</div>
+          <button onClick={() => setRegions([])}>Nascondi riquadri</button>
+        </div>}</>}
         {photoName && <div className="file-name">Immagine: {photoName}</div>}
         <div className="notice"><b>Stato della scansione</b><p>{notice}</p></div><div className="section-head"><h2>Scansioni salvate</h2><span className="muted">{scans.length} foto</span></div>
         {scans.length > 0 ? <div className="scan-history">{scans.map(scan => <div className="scan-history-row" key={scan.id}><button className="scan-history-open" onClick={() => void openSavedScan(scan.id)}><b>{scan.name}</b><small>{new Date(scan.createdAt).toLocaleString('it-IT')} · {scan.width} × {scan.height}px</small></button><button className="remove" aria-label="Elimina scansione" onClick={() => void removeSavedScan(scan.id)}>×</button></div>)}</div> : <div className="empty">Le foto elaborate appariranno qui e resteranno sul dispositivo.</div>}
@@ -140,6 +169,6 @@ export default function App() {
       {tab === 'library' && <section className="page"><div className="eyebrow">LE TUE CREAZIONI</div><h1>La tua <span>libreria.</span></h1><div className="empty large"><div className="empty-icon">◇</div><b>La libreria è pronta.</b><p>Quando il motore genererà modelli verificabili, potrai salvarli qui con le relative istruzioni.</p><button className="secondary" onClick={() => setTab('builds')}>Vai al generatore</button></div></section>}
     </main>
     <nav className="bottom-nav">{nav.map(n => <button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={() => setTab(n.id)}><span>{n.icon}</span><small>{n.label}</small></button>)}</nav>
-    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.6.0</footer>
+    <footer>LEGO AI BUILDER <span>·</span> Prototipo 0.7.0</footer>
   </div>
 }
