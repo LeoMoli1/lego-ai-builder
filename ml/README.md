@@ -83,7 +83,7 @@ After exporting ONNX, validate on the actual iPhone and Safari version: compare 
 
 ## Evaluation and limitations
 
-The current classifier script reports validation and test top-1 accuracy. These numbers are meaningful only when the test set is independent and consists of real photographs. Add per-class metrics, confusion analysis, calibration and a manually collected iPhone test set before considering the model production-ready.
+The classifier evaluation script reports top-1/top-5 accuracy, macro precision/recall/F1, per-class results, confusion analysis and model-only latency. These metrics are meaningful only when the test set is independent and consists of real photographs. Calibration and a manually collected iPhone test set are still required before considering the model production-ready.
 
 A random split is a baseline, not a guarantee against near-duplicate leakage or session-level correlation. Group images from the same capture session or near-duplicate sequence into one split wherever possible.
 
@@ -113,3 +113,10 @@ python ml/train_detector.py --data data/lego-detection --epochs 20 --batch-size 
 ```
 
 The detector training script reports precision, recall and F1 at a configurable confidence and IoU threshold. It is a baseline implementation; inspect annotations and test on a genuinely independent set of real photographs. The detector checkpoint is a PyTorch model and is not yet integrated into browser inference.
+
+
+## Google Colab GPU workflow
+
+A guided notebook is available at [LEGO_AI_Builder_Colab_Training.ipynb](./LEGO_AI_Builder_Colab_Training.ipynb). Open it in Google Colab, select a GPU runtime, provide the extracted MostWiedzy ZIP archive (optionally from Google Drive), and run the cells in order. It prepares the real-photo split, runs the dataset audit, trains MobileNetV3-Small, evaluates the held-out split, exports ONNX, checks the ONNX graph and compares PyTorch/ONNX logits on a synthetic input. The final cell downloads a ZIP containing model artifacts and reports, not the source dataset.
+
+Colab GPU availability and session duration depend on Google's current account/runtime limits. A successful Colab run is still not an iPhone benchmark. The notebook intentionally does not upload the dataset or trained weights to the public repository.
