@@ -1,0 +1,25 @@
+name: Validate LEGO AI Builder
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package.json
+      - name: Install dependencies and ONNX Runtime assets
+        run: npm install
+      - name: Type-check and build the PWA
+        run: npm run build
