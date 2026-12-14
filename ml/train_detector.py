@@ -19,6 +19,7 @@ from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
 class YoloDetectionDataset(Dataset):
     def __init__(self, root: Path, split: str):
+        self.split = split
         self.images = sorted((root / "images" / split).glob("*"))
         self.labels = root / "labels" / split
         self.to_tensor = transforms.ToTensor()
@@ -48,9 +49,8 @@ class YoloDetectionDataset(Dataset):
                 if x2 > x1 and y2 > y1:
                     boxes.append([x1, y1, x2, y2])
 
-        # Camera-domain augmentation: vary lighting and color, and mirror scenes
-        # while keeping every box aligned with its LEGO object.
-        if split == "train":
+        # Augment only training data; keep boxes aligned with mirrored objects.
+        if self.split == "train":
             if random.random() < 0.5:
                 image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
                 boxes = [[width - x2, y1, width - x1, y2] for x1, y1, x2, y2 in boxes]
@@ -98,14 +98,11 @@ def evaluate(model, loader, device, score_threshold: float, iou_threshold: float
                 actual_boxes = target["boxes"]
                 overlaps = box_iou(predicted_boxes, actual_boxes)
                 matched_actual = set()
-                # Match highest-confidence detections first; each ground-truth box can match once.
                 for pred_index in range(len(predicted_boxes)):
                     if overlaps.shape[1] == 0:
                         fp += 1
                         continue
-                    available = [
-                        j for j in range(overlaps.shape[1]) if j not in matched_actual
-                    ]
+                    available = [j for j in range(overlaps.shape[1]) if j not in matched_actual]
                     if not available:
                         fp += 1
                         continue
@@ -161,15 +158,9 @@ def main():
     val_loader = DataLoader(val_ds, shuffle=False, **loader_args)
     test_loader = DataLoader(test_ds, shuffle=False, **loader_args)
 
-    detector_weights = (
-        models.detection.FasterRCNN_MobileNet_V3_Large_FPN_Weights.DEFAULT
-        if args.pretrained else None
-    )
+    detector_weights = models.detection.FasterRCNN_MobileNet_V3_Large_FPN_Weights.DEFAULT if args.pretrained else None
     model = models.detection.fasterrcnn_mobilenet_v3_large_fpn(
-        weights=detector_weights,
-        weights_backbone=None if args.pretrained else None,
-        min_size=640,
-        max_size=1024,
+        weights=detector_weights, weights_backbone=None, min_size=640, max_size=1024,
     )
     in_features = model.roi_heads.box_predictor.cls_score.in_features
     model.roi_heads.box_predictor = FastRCNNPredictor(in_features, 2)
@@ -223,16 +214,11 @@ def main():
 
     checkpoint = torch.load(args.output / "best.pt", map_location=device, weights_only=False)
     model.load_state_dict(checkpoint["state_dict"])
-
-    # Select the operating confidence threshold on validation only; keep test data untouched.
     threshold_results = []
     for threshold in (0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90):
         metrics = evaluate(model, val_loader, device, threshold, args.iou_threshold)
         threshold_results.append({"threshold": threshold, **metrics})
-    selected = max(
-        threshold_results,
-        key=lambda item: (item["f1"], item["precision"], item["recall"]),
-    )
+    selected = max(threshold_results, key=lambda item: (item["f1"], item["precision"], item["recall"]))
     checkpoint["score_threshold"] = selected["threshold"]
     torch.save(checkpoint, args.output / "best.pt")
     test_metrics = evaluate(model, test_loader, device, selected["threshold"], args.iou_threshold)
