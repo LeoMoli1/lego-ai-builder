@@ -20,8 +20,11 @@ const size = metadata.image_size ?? 224
 const input = new ort.Tensor('float32', new Float32Array(3 * size * size), [1, 3, size, size])
 const result = await session.run({ [session.inputNames[0]]: input })
 const output = result[session.outputNames[0]]
-if (!output || output.data.length !== metadata.classes.length) {
-  throw new Error('ONNX Runtime WASM smoke test returned an unexpected output shape.')
+if (!Array.isArray(metadata.classes) || metadata.classes.length < 2 || !output || output.data.length !== metadata.classes.length) {
+  throw new Error('ONNX Runtime WASM smoke test returned an unexpected output shape or invalid class metadata.')
+}
+if (!Array.from(output.data).every(Number.isFinite)) {
+  throw new Error('ONNX Runtime WASM classifier returned non-finite logits.')
 }
 console.log(JSON.stringify({
   status: 'passed',
@@ -50,7 +53,8 @@ const boxes = detectorResult.boxes
 const scores = detectorResult.scores
 const labels = detectorResult.labels
 if (!boxes || !scores || !labels || boxes.dims.length !== 2 || boxes.dims[1] !== 4 ||
-    scores.data.length !== labels.data.length || boxes.dims[0] !== scores.data.length) {
+    scores.data.length !== labels.data.length || boxes.dims[0] !== scores.data.length ||
+    !Array.from(boxes.data).every(Number.isFinite) || !Array.from(scores.data).every(Number.isFinite)) {
   throw new Error('ONNX Runtime WASM detector smoke test returned inconsistent outputs.')
 }
 console.log(JSON.stringify({
