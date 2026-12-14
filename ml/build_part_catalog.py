@@ -86,7 +86,7 @@ def main() -> None:
         "parts": records,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\\n", encoding="utf-8")
+    args.output.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(json.dumps({"classCount": len(classes), **output["counts"], "output": str(args.output)}, indent=2))
 
 
