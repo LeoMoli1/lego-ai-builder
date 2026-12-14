@@ -59,8 +59,11 @@ jobs:
           set -euo pipefail
           CHECKPOINT="$(find detector-artifact -type f -name 'best.pt' -print -quit)"
           test -n "$CHECKPOINT"
+          SAMPLES="$(find detector-artifact -type d -name onnx-validation-samples -print -quit)"
+          test -n "$SAMPLES"
           python ml/export_detector_onnx.py \
             --checkpoint "$CHECKPOINT" \
+            --validation-samples "$SAMPLES" \
             --output ml/runs/lego-detector-onnx/lego-detector.onnx
 
       - name: Upload ONNX detector artifact
