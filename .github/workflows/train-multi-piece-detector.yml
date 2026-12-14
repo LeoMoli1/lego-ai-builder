@@ -65,6 +65,18 @@ jobs:
             --device cpu \
             --seed 42
 
+      - name: Prepare held-out real-photo samples for ONNX parity checks
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          SAMPLE_DIR="ml/runs/lego-multi-piece-detector/onnx-validation-samples"
+          mkdir -p "$SAMPLE_DIR"
+          find data/lego-multi-piece-detector/images/test -type f | sort | head -n 12 | while IFS= read -r image; do
+            cp "$image" "$SAMPLE_DIR/"
+          done
+          test "$(find "$SAMPLE_DIR" -type f | wc -l)" -gt 0
+
       - name: Upload detector checkpoint and reports
         if: always()
         uses: actions/upload-artifact@v4
