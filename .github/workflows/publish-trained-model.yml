@@ -61,6 +61,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install app dependencies and browser runtime
         run: npm install
 
@@ -82,6 +87,19 @@ jobs:
           cp "$DETECTOR" public/models/lego-detector.onnx
           cp "$DETECTOR_META" public/models/lego-detector.json
           ls -lh public/models
+
+      - name: Download public Rebrickable catalog and map model classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p catalog-source
+          curl --fail --location --retry 3 https://cdn.rebrickable.com/media/downloads/parts.csv.gz -o catalog-source/parts.csv.gz
+          curl --fail --location --retry 3 https://cdn.rebrickable.com/media/downloads/part_categories.csv.gz -o catalog-source/part_categories.csv.gz
+          python ml/build_part_catalog.py \
+            --model public/models/lego-classifier.json \
+            --parts catalog-source/parts.csv.gz \
+            --categories catalog-source/part_categories.csv.gz \
+            --output public/models/lego-part-catalog.json
 
       - name: Smoke-test ONNX Runtime WASM inference
         run: node scripts/smoke-test-onnx.mjs
