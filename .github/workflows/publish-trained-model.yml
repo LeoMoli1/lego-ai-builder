@@ -1,7 +1,7 @@
 name: Publish trained LEGO model
 on:
   workflow_run:
-    workflows: ["Train LEGO baseline from public dataset", "Train LEGO classifier on real photos"]
+    workflows: ["Train LEGO baseline from public dataset", "Train LEGO classifier on real photos", "Export LEGO detector to ONNX"]
     types: [completed]
     branches: [main]
   push:
@@ -33,10 +33,19 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Train LEGO classifier on real photos' && 'lego-real-photo-baseline' || 'lego-hf-baseline' }}
-          run-id: ${{ github.event.workflow_run.id || '49150895041' }}
+          run-id: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.name == 'Train LEGO classifier on real photos' || github.event.workflow_run.name == 'Train LEGO baseline from public dataset') && github.event.workflow_run.id || '49150895041' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           path: model-artifact
+
+      - name: Download trained detector ONNX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lego-detector-onnx
+          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Export LEGO detector to ONNX' && github.event.workflow_run.id || '49291907651' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: detector-artifact
 
       - name: Install Node
         uses: actions/setup-node@v4
@@ -53,10 +62,16 @@ jobs:
           mkdir -p public/models
           MODEL="$(find model-artifact -type f -name 'lego-classifier.onnx' -print -quit)"
           META="$(find model-artifact -type f -name 'lego-classifier.json' -print -quit)"
+          DETECTOR="$(find detector-artifact -type f -name 'lego-detector.onnx' -print -quit)"
+          DETECTOR_META="$(find detector-artifact -type f -name 'lego-detector.json' -print -quit)"
           test -n "$MODEL"
           test -n "$META"
+          test -n "$DETECTOR"
+          test -n "$DETECTOR_META"
           cp "$MODEL" public/models/lego-classifier.onnx
           cp "$META" public/models/lego-classifier.json
+          cp "$DETECTOR" public/models/lego-detector.onnx
+          cp "$DETECTOR_META" public/models/lego-detector.json
           ls -lh public/models
 
       - name: Smoke-test ONNX Runtime WASM inference
