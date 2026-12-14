@@ -60,10 +60,15 @@ jobs:
           CHECKPOINT="$(find detector-artifact -type f -name 'best.pt' -print -quit)"
           test -n "$CHECKPOINT"
           SAMPLES="$(find detector-artifact -type d -name onnx-validation-samples -print -quit)"
-          test -n "$SAMPLES"
+          EXTRA_ARGS=()
+          if [ -n "$SAMPLES" ]; then
+            EXTRA_ARGS+=(--validation-samples "$SAMPLES")
+          else
+            echo "No bundled real-photo samples in this legacy artifact; dummy-input smoke test only."
+          fi
           python ml/export_detector_onnx.py \
             --checkpoint "$CHECKPOINT" \
-            --validation-samples "$SAMPLES" \
+            "${EXTRA_ARGS[@]}" \
             --output ml/runs/lego-detector-onnx/lego-detector.onnx
 
       - name: Upload ONNX detector artifact
