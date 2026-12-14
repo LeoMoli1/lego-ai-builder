@@ -203,7 +203,7 @@ export async function detectPieceRegions(imageBlob: Blob): Promise<{
     canvas.height = imageSize
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('Canvas non disponibile per il rilevatore AI.')
-    context.fillStyle = '#ffffff'
+    context.fillStyle = '#000000'
     context.fillRect(0, 0, imageSize, imageSize)
     context.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight, offsetX, offsetY, resizedWidth, resizedHeight)
 
