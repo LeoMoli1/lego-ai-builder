@@ -1,5 +1,7 @@
 # Piano tecnico: riconoscimento fotografico LEGO
 
+> **Stato aggiornato (14 dicembre 2026):** il detector multi-pezzo e il classificatore su 431 classi sono addestrati, esportati e pubblicati. Il classificatore ha ottenuto 90,30% top-1 e 98,97% top-5 sul test set preparato; il detector ha F1 92,03% sul proprio test. Queste metriche non dimostrano ancora prestazioni su fotografie indipendenti scattate con iPhone: manca un audit completo delle quasi-duplicazioni/sessioni di acquisizione e il test fisico su Safari iOS. Il catalogo Rebrickable è integrato con gestione esplicita delle ambiguità. Vedi il README per risultati e limiti correnti.
+
 ## Obiettivo
 
 Passare dalla scansione assistita a un riconoscimento automatico affidabile, mantenendo l'elaborazione sul dispositivo quando le prestazioni lo consentono e senza introdurre servizi a pagamento obbligatori.
