@@ -3,30 +3,110 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
+
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Find latest successful classifier training run
+        id: model_run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-real-photo-classifier.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')"
+          test -n "$RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download real-photo classifier artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lego-real-photo-baseline
+          run-id: ${{ steps.model_run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: model-artifact
+
+      - name: Find latest successful detector export run
+        id: detector_run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/export-detector-onnx.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')"
+          test -n "$RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download detector artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lego-detector-onnx
+          run-id: ${{ steps.detector_run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: detector-artifact
+
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/audit_dataset.py ml/train_classifier.py ml/evaluate_classifier.py ml/train_detector.py ml/export_onnx.py ml/prepare_hf_subset.py ml/validate_onnx.py
+          python-version: "3.12"
+
+      - name: Validate Python pipeline scripts
+        run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/audit_dataset.py ml/train_classifier.py ml/evaluate_classifier.py ml/train_detector.py ml/export_onnx.py ml/prepare_hf_subset.py ml/validate_onnx.py ml/build_part_catalog.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npm run build
+          cache: npm
+          cache-dependency-path: package.json
+
+      - name: Install dependencies and ONNX Runtime assets
+        run: npm install
+
+      - name: Install models and build the public part catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public/models catalog-source
+          MODEL="$(find model-artifact -type f -name 'lego-classifier.onnx' -print -quit)"
+          META="$(find model-artifact -type f -name 'lego-classifier.json' -print -quit)"
+          DETECTOR="$(find detector-artifact -type f -name 'lego-detector.onnx' -print -quit)"
+          DETECTOR_META="$(find detector-artifact -type f -name 'lego-detector.json' -print -quit)"
+          test -n "$MODEL"
+          test -n "$META"
+          test -n "$DETECTOR"
+          test -n "$DETECTOR_META"
+          cp "$MODEL" public/models/lego-classifier.onnx
+          cp "$META" public/models/lego-classifier.json
+          cp "$DETECTOR" public/models/lego-detector.onnx
+          cp "$DETECTOR_META" public/models/lego-detector.json
+          curl --fail --location --retry 3 https://cdn.rebrickable.com/media/downloads/parts.csv.gz -o catalog-source/parts.csv.gz
+          curl --fail --location --retry 3 https://cdn.rebrickable.com/media/downloads/part_categories.csv.gz -o catalog-source/part_categories.csv.gz
+          python ml/build_part_catalog.py \
+            --model public/models/lego-classifier.json \
+            --parts catalog-source/parts.csv.gz \
+            --categories catalog-source/part_categories.csv.gz \
+            --output public/models/lego-part-catalog.json
+
+      - name: Smoke-test ONNX Runtime WASM inference
+        run: node scripts/smoke-test-onnx.mjs
+
+      - name: Build PWA with local models and catalog
+        run: npm run build
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
   deploy:
     environment:
       name: github-pages
