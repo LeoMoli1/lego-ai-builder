@@ -25,6 +25,10 @@ export type SavedRegionAnnotation = {
   modelConfidence?: number
   modelAlternatives?: { label: string; confidence: number }[]
   modelPartCode?: string
+  modelPartInfo?: {
+    status: 'matched' | 'alias_group' | 'not_found'
+    candidates: { partNum: string; name: string; category: string }[]
+  }
 }
 
 const DB_NAME = 'lego-ai-builder-db'
