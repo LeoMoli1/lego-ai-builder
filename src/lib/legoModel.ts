@@ -49,7 +49,8 @@ async function loadModel() {
     fetch(`${base}lego-part-catalog.json`, { cache: 'no-cache' }).catch(() => undefined),
   ])
   if (!metadataResponse.ok || !modelResponse.ok) {
-    throw new Error('Modello AI non ancora pubblicato: uso le analisi locali di base.')
+    const failed = !metadataResponse.ok ? `metadati HTTP ${metadataResponse.status}` : `modello ONNX HTTP ${modelResponse.status}`
+    throw new Error(`Classificatore LEGO non caricato: ${failed}. Verifica rete e pubblicazione dei modelli.`)
   }
   const metadata = await metadataResponse.json() as ModelMetadata
   const partCatalog = partCatalogResponse?.ok ? await partCatalogResponse.json() as PartCatalogMetadata : undefined
@@ -167,7 +168,8 @@ async function loadDetector() {
     fetch(`${base}lego-detector.onnx`, { cache: 'no-cache' }),
   ])
   if (!metadataResponse.ok || !modelResponse.ok) {
-    throw new Error('Rilevatore AI non ancora pubblicato.')
+    const failed = !metadataResponse.ok ? `metadati HTTP ${metadataResponse.status}` : `modello ONNX HTTP ${modelResponse.status}`
+    throw new Error(`Rilevatore LEGO non caricato: ${failed}. Verifica rete e pubblicazione dei modelli.`)
   }
   const metadata = await metadataResponse.json() as DetectorMetadata
   const bytes = await modelResponse.arrayBuffer()
