@@ -7,6 +7,9 @@ import { analyzeRegionHints } from './lib/regionAnalysis'
 import { classifyRegions, detectPieceRegions } from './lib/legoModel'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
+type CatalogCandidate = { partNum: string; name: string; category: string }
+type OfficialCatalogEntry = { status: 'matched' | 'alias_group' | 'not_found'; candidates: CatalogCandidate[] }
+type OfficialCatalog = { version: number; classCount: number; counts: { matched: number; aliasGroups: number; notFound: number }; parts: Record<string, OfficialCatalogEntry> }
 type Part = { id: string; catalogId?: string; partCode?: string; partCatalogInfo?: SavedRegionAnnotation['modelPartInfo']; name: string; color: string; quantity: number }
 const KEY = 'lego-ai-builder-inventory-v1'
 const starter: Part[] = []
@@ -40,12 +43,29 @@ export default function App() {
   const [pieceQty, setPieceQty] = useState('1')
   const [category, setCategory] = useState('Tutte')
   const [inventorySearch, setInventorySearch] = useState('')
+  const [officialCatalog, setOfficialCatalog] = useState<OfficialCatalog | null>(null)
+  const [officialCatalogSearch, setOfficialCatalogSearch] = useState('')
   const [notice, setNotice] = useState('La fotocamera e l’analisi locale sono pronte. I suggerimenti di colore e forma vanno confermati manualmente.')
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(parts)) }, [parts])
   useEffect(() => { listScans().then(setScans).catch(() => setNotice('Archivio foto non disponibile in questo browser.')) }, [])
+  useEffect(() => {
+    let active = true
+    fetch(`${import.meta.env.BASE_URL}models/lego-part-catalog.json`, { cache: 'no-cache' })
+      .then(response => { if (!response.ok) throw new Error('Catalogo non disponibile'); return response.json() as Promise<OfficialCatalog> })
+      .then(data => { if (active) setOfficialCatalog(data) })
+      .catch(() => { if (active) setOfficialCatalog(null) })
+    return () => { active = false }
+  }, [])
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo) }, [photo])
   const total = useMemo(() => parts.reduce((sum, p) => sum + p.quantity, 0), [parts])
+  const officialCatalogResults = useMemo(() => {
+    if (!officialCatalog) return []
+    const query = officialCatalogSearch.trim().toLowerCase()
+    return Object.entries(officialCatalog.parts)
+      .filter(([code, entry]) => !query || code.toLowerCase().includes(query) || entry.candidates.some(item => `${item.partNum} ${item.name} ${item.category}`.toLowerCase().includes(query)))
+      .slice(0, 20)
+  }, [officialCatalog, officialCatalogSearch])
   async function onPhoto(file?: File) {
     if (!file) return
     setScanBusy(true)
@@ -304,6 +324,17 @@ export default function App() {
     setScans(await listScans())
     setNotice('Foto eliminata dall’archivio locale.')
   }
+  function addOfficialCatalogPart(candidate: CatalogCandidate) {
+    const qty = Math.max(1, Math.min(999, Number(pieceQty) || 1))
+    const info: NonNullable<SavedRegionAnnotation['modelPartInfo']> = { status: 'matched', candidates: [candidate] }
+    setParts(prev => {
+      const existing = prev.find(part => part.partCode === candidate.partNum && part.color === pieceColor)
+      if (existing) return prev.map(part => part.id === existing.id ? { ...part, quantity: part.quantity + qty, partCatalogInfo: info } : part)
+      return [...prev, { id: crypto.randomUUID(), partCode: candidate.partNum, partCatalogInfo: info, name: candidate.name, color: pieceColor, quantity: qty }]
+    })
+    setPieceQty('1')
+    setNotice(`Aggiunto ${candidate.partNum} — ${candidate.name} all’inventario.`)
+  }
   function addPart() {
     const qty = Math.max(1, Math.min(999, Number(pieceQty) || 1))
     setParts(prev => {
@@ -363,6 +394,13 @@ export default function App() {
           <div className="catalog-meta">{PART_CATALOG.find(item => item.name === pieceName)?.description} · {PART_CATALOG.find(item => item.name === pieceName)?.heightPlates} plate di altezza · Catalogo iniziale: {PART_CATALOG.length} forme</div>
           <label>Colore<select value={pieceColor} onChange={e => setPieceColor(e.target.value)}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(c => <option key={c}>{c}</option>)}</select></label>
           <label>Quantità<input type="number" min="1" max="999" value={pieceQty} onChange={e => setPieceQty(e.target.value)}/></label><button className="primary full" onClick={addPart}>Aggiungi all’inventario +</button></div>
+        <div className="panel"><h3>Catalogo Rebrickable</h3><p className="muted">Cerca tra le classi riconosciute dal modello. Le classi composte mostrano più codici: scegli manualmente il pezzo corretto prima di aggiungerlo.</p>
+          {officialCatalog ? <div className="catalog-meta">{officialCatalog.classCount} classi · {officialCatalog.counts.matched} corrispondenze singole · {officialCatalog.counts.aliasGroups} gruppi ambigui · {officialCatalog.counts.notFound} senza corrispondenza</div> : <div className="catalog-meta">Catalogo in caricamento o non disponibile offline al primo accesso.</div>}
+          <input className="inventory-search" aria-label="Cerca nel catalogo Rebrickable" placeholder="Cerca codice, nome o categoria…" value={officialCatalogSearch} onChange={e => setOfficialCatalogSearch(e.target.value)}/>
+          {officialCatalog && <div className="part-list">{officialCatalogResults.map(([code, entry]) => <div className="part-row" key={code}><div className="part-info"><b>{code}</b><small>{entry.status === 'matched' ? 'Corrispondenza singola' : entry.status === 'alias_group' ? 'Gruppo di codici: verifica il pezzo' : 'Nessuna corrispondenza completa'}</small>{entry.candidates.map(candidate => <small key={candidate.partNum}>{candidate.partNum} · {candidate.name} · {candidate.category}</small>)}{entry.candidates.length === 0 && <small>Nome non disponibile nel catalogo.</small>}</div><div className="catalog-actions">{entry.candidates.map(candidate => <button className="secondary" key={candidate.partNum} onClick={() => addOfficialCatalogPart(candidate)}>Aggiungi {candidate.partNum}</button>)}</div></div>)}</div>}
+          {officialCatalog && officialCatalogResults.length === 0 && <div className="empty">Nessun codice corrispondente alla ricerca.</div>}
+          {officialCatalog && officialCatalogResults.length === 20 && <small className="muted">Mostro i primi 20 risultati: restringi la ricerca per trovare il codice desiderato.</small>}
+        </div>
         <div className="section-head"><h2>Pezzi registrati</h2><span className="muted">{parts.length} voci</span></div>
         <input className="inventory-search" aria-label="Cerca nell’inventario" placeholder="Cerca per tipo o colore…" value={inventorySearch} onChange={e => setInventorySearch(e.target.value)}/>
         {parts.length > 0 && <button className="export-button" onClick={exportInventory}>Esporta inventario JSON ↓</button>}
