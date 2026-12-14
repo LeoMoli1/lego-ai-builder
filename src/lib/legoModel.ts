@@ -14,6 +14,7 @@ type ModelMetadata = {
   image_size?: number
   classes: string[]
   normalization?: { mean?: number[]; std?: number[] }
+  confidence_threshold?: number
 }
 
 export type ModelPrediction = {
@@ -140,6 +141,9 @@ export async function classifyRegions(
         .slice(0, 5)
       const best = ranked[0]
       if (!best) return null
+      // Abstain rather than invent a part ID when confidence is below the
+      // threshold calibrated on the classifier validation split.
+      if (probabilities[ranked[0] ? metadata.classes.indexOf(best.label) : 0] < (metadata.confidence_threshold ?? 0)) return null
       return {
         label: best.label,
         confidence: Math.round(best.confidence * 1000) / 10,
