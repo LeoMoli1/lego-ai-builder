@@ -10,6 +10,10 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
+from PIL import Image, ImageOps
+from torchvision.transforms.functional import to_tensor
+
 import onnx
 import onnxruntime as ort
 import torch
@@ -49,6 +53,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("ml/runs/lego-detector/lego-detector.onnx"))
     parser.add_argument("--image-size", type=int, default=640)
     parser.add_argument("--opset", type=int, default=17)
+    parser.add_argument("--validation-samples", type=Path, default=None)
     args = parser.parse_args()
 
     detector, checkpoint = build_detector(args.checkpoint)
@@ -85,6 +90,46 @@ def main() -> None:
     if not (torch.isfinite(torch.from_numpy(boxes)).all() and torch.isfinite(torch.from_numpy(scores)).all()):
         raise RuntimeError("ONNX detector returned non-finite values")
 
+    real_sample_parity = {"sample_count": 0, "max_box_abs_error": 0.0, "max_score_abs_error": 0.0}
+    if args.validation_samples and args.validation_samples.exists():
+        sample_paths = sorted(
+            path for path in args.validation_samples.rglob("*")
+            if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+        )[:12]
+        max_box_error = 0.0
+        max_score_error = 0.0
+        for sample_path in sample_paths:
+            with Image.open(sample_path) as source:
+                image = source.convert("RGB")
+            scale = min(args.image_size / image.width, args.image_size / image.height)
+            resized = image.resize((
+                max(1, round(image.width * scale)),
+                max(1, round(image.height * scale)),
+            ), Image.Resampling.BILINEAR)
+            canvas = Image.new("RGB", (args.image_size, args.image_size), (124, 116, 104))
+            offset = ((args.image_size - resized.width) // 2, (args.image_size - resized.height) // 2)
+            canvas.paste(resized, offset)
+            sample = to_tensor(canvas).unsqueeze(0).numpy()
+            torch_boxes, torch_scores, _ = wrapper(torch.from_numpy(sample))
+            onnx_boxes, onnx_scores, _ = session.run(None, {"image": sample})
+            if torch_boxes.shape != onnx_boxes.shape or torch_scores.shape != onnx_scores.shape:
+                raise RuntimeError(f"PyTorch/ONNX output shape mismatch for {sample_path.name}")
+            box_error = float(np.max(np.abs(torch_boxes.detach().cpu().numpy() - onnx_boxes))) if onnx_boxes.size else 0.0
+            score_error = float(np.max(np.abs(torch_scores.detach().cpu().numpy() - onnx_scores))) if onnx_scores.size else 0.0
+            max_box_error = max(max_box_error, box_error)
+            max_score_error = max(max_score_error, score_error)
+            if not np.allclose(torch_boxes.detach().cpu().numpy(), onnx_boxes, atol=1e-3, rtol=1e-3):
+                raise RuntimeError(f"PyTorch/ONNX box mismatch for real photo {sample_path.name}")
+            if not np.allclose(torch_scores.detach().cpu().numpy(), onnx_scores, atol=1e-3, rtol=1e-3):
+                raise RuntimeError(f"PyTorch/ONNX score mismatch for real photo {sample_path.name}")
+        real_sample_parity = {
+            "sample_count": len(sample_paths),
+            "max_box_abs_error": max_box_error,
+            "max_score_abs_error": max_score_error,
+        }
+        if not sample_paths:
+            raise RuntimeError("Validation-samples folder exists but contains no real photos")
+
     metadata = {
         "architecture": checkpoint.get("architecture", "fasterrcnn_mobilenet_v3_large_fpn"),
         "input_name": "image",
@@ -100,6 +145,7 @@ def main() -> None:
             "onnx_valid": True,
             "runtime": "onnxruntime CPU",
             "dummy_detection_count": int(len(scores)),
+            "real_sample_parity": real_sample_parity,
         },
         "warning": "One-class piece detector only; it does not identify LEGO part IDs. Test-set metrics are not COCO mAP.",
     }
