@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate catalog builder syntax
-        run: python -m py_compile ml/build_part_catalog.py ml/validate_part_catalog.py
+        run: python -m py_compile ml/build_part_catalog.py ml/validate_part_catalog.py ml/train_detector.py ml/export_detector_onnx.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
