@@ -166,16 +166,72 @@ def main() -> None:
 
     checkpoint = torch.load(args.output / "best.pt", map_location=device, weights_only=False)
     model.load_state_dict(checkpoint["state_dict"])
+
+    def collect_confidence(loader: DataLoader) -> tuple[list[float], list[bool]]:
+        model.eval()
+        confidences: list[float] = []
+        correct_flags: list[bool] = []
+        with torch.no_grad():
+            for images, labels in loader:
+                logits = model(images.to(device))
+                probabilities = torch.softmax(logits, dim=1)
+                confidence, prediction = probabilities.max(dim=1)
+                confidences.extend(float(value) for value in confidence.cpu())
+                correct_flags.extend(bool(value) for value in (prediction.cpu() == labels))
+        return confidences, correct_flags
+
+    # Calibrate a selective-prediction threshold on validation only.
+    val_confidence, val_correct = collect_confidence(val_loader)
+    threshold_candidates = sorted(set([0.0, *val_confidence]))
+    calibrated = []
+    for threshold in threshold_candidates:
+        accepted = [ok for confidence, ok in zip(val_confidence, val_correct) if confidence >= threshold]
+        coverage = len(accepted) / max(len(val_correct), 1)
+        precision = sum(accepted) / max(len(accepted), 1)
+        if coverage >= 0.20 and precision >= 0.95:
+            calibrated.append((coverage, precision, threshold))
+    if calibrated:
+        coverage, selective_precision, confidence_threshold = max(calibrated)
+    else:
+        fallback = []
+        for threshold in threshold_candidates:
+            accepted = [ok for confidence, ok in zip(val_confidence, val_correct) if confidence >= threshold]
+            coverage = len(accepted) / max(len(val_correct), 1)
+            precision = sum(accepted) / max(len(accepted), 1)
+            if coverage >= 0.20:
+                fallback.append((precision, coverage, threshold))
+        if fallback:
+            selective_precision, coverage, confidence_threshold = max(fallback)
+        else:
+            confidence_threshold = 1.0
+            coverage = 0.0
+            selective_precision = 0.0
+
+    checkpoint["confidence_threshold"] = float(confidence_threshold)
+    checkpoint["validation_selective_precision"] = float(selective_precision)
+    checkpoint["validation_selective_coverage"] = float(coverage)
+    torch.save(checkpoint, args.output / "best.pt")
+
     test_loss, test_accuracy = evaluate(test_loader)
+    test_confidence, test_correct = collect_confidence(test_loader)
+    accepted_test = [
+        ok for confidence, ok in zip(test_confidence, test_correct)
+        if confidence >= confidence_threshold
+    ]
     metrics = {
         "test_loss": test_loss,
         "test_top1_accuracy": test_accuracy,
+        "test_selective_accuracy": sum(accepted_test) / max(len(accepted_test), 1),
+        "test_selective_coverage": len(accepted_test) / max(len(test_correct), 1),
+        "confidence_threshold": confidence_threshold,
+        "validation_selective_precision": selective_precision,
+        "validation_selective_coverage": coverage,
         "classes": len(train_ds.classes),
         "test_images": len(test_ds),
         "best_validation_top1_accuracy": best_accuracy,
         "device": str(device),
         "pretrained_initialization": bool(args.pretrained),
-        "warning": "Metrics are valid only if test images are independent real photographs not used for training or model selection.",
+        "warning": "Confidence threshold is calibrated on known LEGO classes only; it is not an out-of-distribution detector. Metrics require independent real photos.",
     }
     (args.output / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(json.dumps(metrics, indent=2))
