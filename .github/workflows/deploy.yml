@@ -61,7 +61,7 @@ jobs:
           python-version: "3.12"
 
       - name: Validate Python pipeline scripts
-        run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/audit_dataset.py ml/train_classifier.py ml/evaluate_classifier.py ml/train_detector.py ml/export_onnx.py ml/prepare_hf_subset.py ml/validate_onnx.py ml/build_part_catalog.py
+        run: python -m py_compile ml/prepare_voc.py ml/prepare_classification.py ml/audit_dataset.py ml/train_classifier.py ml/evaluate_classifier.py ml/train_detector.py ml/export_onnx.py ml/prepare_hf_subset.py ml/validate_onnx.py ml/build_part_catalog.py ml/validate_part_catalog.py
 
       - uses: actions/setup-node@v4
         with:
@@ -96,6 +96,9 @@ jobs:
             --parts catalog-source/parts.csv.gz \
             --categories catalog-source/part_categories.csv.gz \
             --output public/models/lego-part-catalog.json
+          python ml/validate_part_catalog.py \\
+            --model public/models/lego-classifier.json \\
+            --catalog public/models/lego-part-catalog.json
 
       - name: Smoke-test ONNX Runtime WASM inference
         run: node scripts/smoke-test-onnx.mjs
