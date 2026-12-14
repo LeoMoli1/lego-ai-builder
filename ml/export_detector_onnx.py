@@ -91,7 +91,7 @@ def main() -> None:
         "input_shape": [1, 3, args.image_size, args.image_size],
         "input_color": "RGB",
         "input_range": [0.0, 1.0],
-        "input_preprocessing": "letterbox to square; preserve aspect ratio and use white padding",
+        "input_preprocessing": "letterbox to square; preserve aspect ratio and use black padding",
         "outputs": {"boxes": "xyxy input-pixel coordinates", "scores": "confidence", "labels": "1=lego_piece"},
         "score_threshold": checkpoint.get("score_threshold", 0.5),
         "iou_threshold": checkpoint.get("iou_threshold", 0.5),
