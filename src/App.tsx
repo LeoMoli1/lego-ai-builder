@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { strToU8, zipSync } from 'fflate'
 import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
-import { detectForegroundRegions } from './lib/segmentPhoto'
 import { analyzeRegionHints } from './lib/regionAnalysis'
 import { classifyRegions, detectPieceRegions } from './lib/legoModel'
 
@@ -36,8 +35,6 @@ export default function App() {
   const [draftBox, setDraftBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const [drawOrigin, setDrawOrigin] = useState<{ x: number; y: number } | null>(null)
   const [regions, setRegions] = useState<SavedRegionAnnotation[]>([])
-  const [contrastThreshold, setContrastThreshold] = useState(48)
-  const [minRegionSize, setMinRegionSize] = useState(0.00035)
   const [pieceName, setPieceName] = useState(PART_CATALOG[0].name)
   const [pieceColor, setPieceColor] = useState('Rosso')
   const [pieceQty, setPieceQty] = useState('1')
@@ -94,33 +91,41 @@ export default function App() {
       try { detectedByModel = await detectPieceRegions(blob) }
       catch (error) { detectorError = error instanceof Error ? error.message : String(error) }
       const usedDetector = detectedByModel.length > 0
-      // The color-threshold fallback can mistake shadows, labels and table objects for bricks.
-      // Keep it visibly marked as heuristic and preserve the detector error for diagnosis.
-      const found = usedDetector ? detectedByModel : await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
+      // Never promote generic foreground segmentation to LEGO detections:
+      // it labels shadows, labels and unrelated table objects as candidate bricks.
+      if (!detectedByModel.length) {
+        setRegions([])
+        setManualMode(true)
+        setNotice(detectorError
+          ? `Rilevatore AI non disponibile: ${detectorError}. Non mostro falsi riquadri. Puoi delimitare manualmente i pezzi mentre correggiamo il rilevatore.`
+          : 'Il rilevatore AI non ha individuato mattoncini in questa foto. Non verranno create aree euristiche: puoi delimitare manualmente i pezzi.')
+        return
+      }
+      const found = detectedByModel
       const hints = await analyzeRegionHints(blob, found)
-      // Limit the first on-device pass to the 12 largest candidate regions to keep iPhone memory use predictable.
       let classifierError = ''
       let modelPredictions: Awaited<ReturnType<typeof classifyRegions>> = []
-      try { modelPredictions = await classifyRegions(blob, found.slice(0, 12)) }
+      try { modelPredictions = await classifyRegions(blob, found.slice(0, 8)) }
       catch (error) { classifierError = error instanceof Error ? error.message : String(error) }
       const modelCount = modelPredictions.filter(Boolean).length
       const reviewed: SavedRegionAnnotation[] = found.map((region, index) => ({
         ...region,
-        accepted: true,
+        // AI boxes are suggestions, never auto-approved inventory entries.
+        accepted: false,
         catalogId: hints[index]?.suggestedCatalogId ?? PART_CATALOG[0].id,
         color: hints[index]?.suggestedColor ?? 'Altro',
         suggestedCatalogId: hints[index]?.suggestedCatalogId ?? PART_CATALOG[0].id,
         suggestedColor: hints[index]?.suggestedColor ?? 'Altro',
         colorConfidence: hints[index]?.colorConfidence ?? 0,
         shapeConfidence: hints[index]?.shapeConfidence ?? 0,
-        modelLabel: index < 12 ? modelPredictions[index]?.label : undefined,
-        modelConfidence: index < 12 ? modelPredictions[index]?.confidence : undefined,
-        modelAlternatives: index < 12 ? modelPredictions[index]?.alternatives : undefined,
-        modelPartInfo: index < 12 ? modelPredictions[index]?.partInfo : undefined,
+        modelLabel: index < 8 ? modelPredictions[index]?.label : undefined,
+        modelConfidence: index < 8 ? modelPredictions[index]?.confidence : undefined,
+        modelAlternatives: index < 8 ? modelPredictions[index]?.alternatives : undefined,
+        modelPartInfo: index < 8 ? modelPredictions[index]?.partInfo : undefined,
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
-      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${usedDetector ? 'Rilevatore AI attivo.' : `Rilevatore AI non operativo: ${detectorError || 'nessun riquadro restituito'}. È stata usata la segmentazione euristica, che può includere oggetti estranei.`} ${modelCount ? `Classificatore AI: ${modelCount} suggerimenti da verificare.` : `Classificatore AI non operativo: ${classifierError || 'nessuna predizione restituita'}.`} Non aggiungere all’inventario aree che non siano singoli mattoncini.` : `Nessuna area distinta rilevata. ${detectorError ? `Errore rilevatore: ${detectorError}.` : ''} Prova con uno sfondo uniforme e pezzi ben separati.`)
+      setNotice(`Rilevatore AI: ${found.length} aree candidate. ${modelCount ? `Classificatore AI: ${modelCount} suggerimenti da verificare.` : `Classificatore AI non operativo: ${classifierError || 'nessuna predizione restituita'}.`} Nessuna area è stata selezionata automaticamente: conferma solo i mattoncini reali.`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
@@ -378,7 +383,7 @@ export default function App() {
         <div className="scan-frame" style={photoDimensions ? { aspectRatio: `${photoDimensions.width} / ${photoDimensions.height}`, height: 'auto' } : undefined}>{photo ? <div className={manualMode ? "scan-image-wrap manual-draw-mode" : "scan-image-wrap"} onPointerDown={startManualBox} onPointerMove={moveManualBox} onPointerUp={finishManualBox}><img src={photo} alt="Fotografia dei mattoncini acquisita"/>{regions.map(region => <div key={region.id} className={region.accepted ? "detection-box accepted" : "detection-box rejected"} style={{ left: `${region.left}%`, top: `${region.top}%`, width: `${region.width}%`, height: `${region.height}%` }}><span>{region.id}</span></div>)}{draftBox && <div className="draft-box" style={{ left: `${draftBox.left}%`, top: `${draftBox.top}%`, width: `${draftBox.width}%`, height: `${draftBox.height}%` }}/>}</div> : <div className="scan-placeholder"><div className="camera-icon">▣</div><b>Nessuna fotografia</b><span>Scatta una foto oppure scegli un’immagine dalla libreria.</span></div>}</div>
         <input ref={inputRef} className="hidden" type="file" accept="image/*" capture="environment" onChange={e => onPhoto(e.target.files?.[0])}/>
         <button className="primary full" disabled={scanBusy} onClick={() => inputRef.current?.click()}>{scanBusy ? "Elaborazione locale…" : "Apri fotocamera / foto"} <span>→</span></button>
-        {photo && <><button className={manualMode ? "secondary full active-draw" : "secondary full"} onClick={() => { setManualMode(value => !value); setDraftBox(null); setDrawOrigin(null) }}>{manualMode ? "Disegno attivo: trascina sulla foto per aggiungere un riquadro" : "Aggiungi un riquadro manualmente"}</button><div className="analysis-controls"><b>Regola l’analisi</b><label>Contrasto minimo <strong>{contrastThreshold}</strong><input type="range" min="20" max="110" step="2" value={contrastThreshold} onChange={e => setContrastThreshold(Number(e.target.value))}/><small>Più basso: rileva più aree, ma può includere ombre e rumore.</small></label><label>Dimensione minima <strong>{Math.round(minRegionSize * 10000) / 100}%</strong><input type="range" min="0.0001" max="0.003" step="0.0001" value={minRegionSize} onChange={e => setMinRegionSize(Number(e.target.value))}/><small>Aumentala per ignorare dettagli molto piccoli.</small></label></div><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
+        {photo && <><button className={manualMode ? "secondary full active-draw" : "secondary full"} onClick={() => { setManualMode(value => !value); setDraftBox(null); setDrawOrigin(null) }}>{manualMode ? "Disegno attivo: trascina sulla foto per aggiungere un riquadro" : "Aggiungi un riquadro manualmente"}</button><button className="secondary full" disabled={analysisBusy} onClick={() => void analyzeCurrentPhoto()}>{analysisBusy ? "Analisi in corso…" : "Analizza / aggiorna riquadri"}</button>{regions.length > 0 && <div className="detection-summary">
           <b>{regions.filter(region => region.accepted).length} aree selezionate su {regions.length}</b>
           <span>Controlla ogni riquadro: seleziona solo le regioni che corrispondono visivamente a un pezzo. La selezione non equivale a un’identificazione automatica.</span>
           <div className="annotation-actions"><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: true })))}>Seleziona tutte</button><button onClick={() => commitRegions(regions.map(region => ({ ...region, accepted: false })))}>Deseleziona tutte</button><button onClick={exportAnnotations} disabled={!regions.some(region => region.accepted)}>Esporta selezionate JSON ↓</button></div>
