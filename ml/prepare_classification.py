@@ -101,3 +101,76 @@ def main() -> None:
 
     classes = {name: images for name, images in classes.items() if len(images) >= args.min_images_per_class}
 
+
+    if not classes:
+        image_count = sum(
+            1 for path in source_root.rglob("*")
+            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+        raise SystemExit(
+            f"No class folders with at least {args.min_images_per_class} unique images found "
+            f"under {source_root}. Image files discovered: {image_count}. "
+            "Inspect the archive's folder layout before assigning labels."
+        )
+
+    rng = random.Random(args.seed)
+    args.output.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "source": str(source_root),
+        "seed": args.seed,
+        "ratios": {"train": args.train_ratio, "val": args.val_ratio, "test": test_ratio},
+        "max_images_per_class": args.max_images_per_class,
+        "min_images_per_class": args.min_images_per_class,
+        "duplicate_files_removed": duplicate_count,
+        "unreadable_files_skipped": invalid_count,
+        "classes": {},
+        "splits": {"train": 0, "val": 0, "test": 0},
+    }
+
+    for split in ("train", "val", "test"):
+        (args.output / split).mkdir(parents=True, exist_ok=True)
+
+    for class_name in sorted(classes):
+        images = list(classes[class_name])
+        rng.shuffle(images)
+        count = len(images)
+        train_count = max(1, int(count * args.train_ratio))
+        val_count = max(1, int(count * args.val_ratio))
+        # Keep at least one sample for each split, even for the minimum class size.
+        if train_count + val_count >= count:
+            train_count = count - 2
+            val_count = 1
+        partitions = {
+            "train": images[:train_count],
+            "val": images[train_count:train_count + val_count],
+            "test": images[train_count + val_count:],
+        }
+        manifest["classes"][class_name] = {
+            split: len(paths) for split, paths in partitions.items()
+        }
+        for split, paths in partitions.items():
+            target_dir = args.output / split / class_name
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for index, source_path in enumerate(paths):
+                suffix = source_path.suffix.lower()
+                target_path = target_dir / f"{index:05d}_{source_path.stem}{suffix}"
+                shutil.copy2(source_path, target_path)
+                manifest["splits"][split] += 1
+
+    manifest["class_count"] = len(classes)
+    manifest["total_images"] = sum(manifest["splits"].values())
+    manifest_path = args.output / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")
+    print(json.dumps({
+        "output": str(args.output),
+        "class_count": manifest["class_count"],
+        "total_images": manifest["total_images"],
+        "split_images": manifest["splits"],
+        "duplicate_files_removed": duplicate_count,
+        "unreadable_files_skipped": invalid_count,
+        "manifest": str(manifest_path),
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
