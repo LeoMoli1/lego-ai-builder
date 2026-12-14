@@ -4,7 +4,7 @@ import { PART_CATALOG } from './data/partsCatalog'
 import { deleteScan, getAnnotations, getScan, listScans, preprocessPhoto, saveAnnotations, saveScan, type SavedRegionAnnotation, type SavedScan } from './lib/photoStore'
 import { detectForegroundRegions } from './lib/segmentPhoto'
 import { analyzeRegionHints } from './lib/regionAnalysis'
-import { classifyRegions } from './lib/legoModel'
+import { classifyRegions, detectPieceRegions } from './lib/legoModel'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
 type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
@@ -69,7 +69,9 @@ export default function App() {
     try {
       const response = await fetch(photo)
       const blob = await response.blob()
-      const found = await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
+      const detectedByModel = await detectPieceRegions(blob).catch(() => [])
+      const found = detectedByModel.length ? detectedByModel : await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
+      const usedDetector = detectedByModel.length > 0
       const hints = await analyzeRegionHints(blob, found)
       // Limit the first on-device pass to the 12 largest candidate regions to keep iPhone memory use predictable.
       const modelPredictions = await classifyRegions(blob, found.slice(0, 12)).catch(() => [])
@@ -88,7 +90,7 @@ export default function App() {
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
-      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${modelCount ? `Il classificatore AI ha prodotto ${modelCount} suggerimenti da verificare.` : 'Modello AI non disponibile: restano attivi i suggerimenti locali.'} Nessuna previsione va considerata certa senza verifica.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
+      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${usedDetector ? 'Il rilevatore AI ha individuato i pezzi.' : 'È stata usata la segmentazione locale di riserva.'} ${modelCount ? `Il classificatore AI ha prodotto ${modelCount} suggerimenti da verificare.` : 'Il classificatore AI non è disponibile.'} Nessuna previsione va considerata certa senza verifica.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
