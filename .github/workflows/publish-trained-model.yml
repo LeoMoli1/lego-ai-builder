@@ -111,6 +111,9 @@ jobs:
             --categories catalog-source/part_categories.csv.gz \
             --output public/models/lego-part-catalog.json
 
+      - name: Validate generated part catalog
+        run: python ml/validate_part_catalog.py --model public/models/lego-classifier.json --catalog public/models/lego-part-catalog.json
+
       - name: Smoke-test ONNX Runtime WASM inference
         run: node scripts/smoke-test-onnx.mjs
 
