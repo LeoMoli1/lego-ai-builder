@@ -1,5 +1,15 @@
 import * as ort from 'onnxruntime-web'
 
+type PartCatalogEntry = {
+  status: 'matched' | 'alias_group' | 'not_found'
+  candidates: { partNum: string; name: string; category: string }[]
+}
+
+type PartCatalogMetadata = {
+  version: number
+  parts: Record<string, PartCatalogEntry>
+}
+
 type ModelMetadata = {
   image_size?: number
   classes: string[]
@@ -10,6 +20,7 @@ export type ModelPrediction = {
   label: string
   confidence: number
   alternatives: { label: string; confidence: number }[]
+  partInfo?: PartCatalogEntry
 }
 
 type DetectorMetadata = {
@@ -18,7 +29,7 @@ type DetectorMetadata = {
   score_threshold?: number
 }
 
-let sessionPromise: Promise<{ session: ort.InferenceSession; metadata: ModelMetadata }> | null = null
+let sessionPromise: Promise<{ session: ort.InferenceSession; metadata: ModelMetadata; partCatalog?: PartCatalogMetadata }> | null = null
 let detectorSessionPromise: Promise<{ session: ort.InferenceSession; metadata: DetectorMetadata }> | null = null
 
 function configureRuntime() {
@@ -32,14 +43,16 @@ function modelBase() {
 
 async function loadModel() {
   const base = modelBase()
-  const [metadataResponse, modelResponse] = await Promise.all([
+  const [metadataResponse, modelResponse, partCatalogResponse] = await Promise.all([
     fetch(`${base}lego-classifier.json`, { cache: 'no-cache' }),
     fetch(`${base}lego-classifier.onnx`, { cache: 'no-cache' }),
+    fetch(`${base}lego-part-catalog.json`, { cache: 'no-cache' }).catch(() => undefined),
   ])
   if (!metadataResponse.ok || !modelResponse.ok) {
     throw new Error('Modello AI non ancora pubblicato: uso le analisi locali di base.')
   }
   const metadata = await metadataResponse.json() as ModelMetadata
+  const partCatalog = partCatalogResponse?.ok ? await partCatalogResponse.json() as PartCatalogMetadata : undefined
   if (!Array.isArray(metadata.classes) || metadata.classes.length < 2) {
     throw new Error('Metadati del modello non validi.')
   }
@@ -49,7 +62,7 @@ async function loadModel() {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
   })
-  return { session, metadata }
+  return { session, metadata, partCatalog }
 }
 
 async function getModel() {
@@ -74,7 +87,7 @@ export async function classifyRegions(
   regions: { left: number; top: number; width: number; height: number }[],
 ): Promise<(ModelPrediction | null)[]> {
   if (!regions.length) return []
-  const { session, metadata } = await getModel()
+  const { session, metadata, partCatalog } = await getModel()
   const imageSize = metadata.image_size ?? 224
   const url = URL.createObjectURL(imageBlob)
   try {
@@ -133,6 +146,7 @@ export async function classifyRegions(
           label: item.label,
           confidence: Math.round(item.confidence * 1000) / 10,
         })),
+        partInfo: partCatalog?.parts[best.label],
       }
     })
   } finally {
