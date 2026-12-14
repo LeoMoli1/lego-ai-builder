@@ -38,11 +38,20 @@ jobs:
           repository: ${{ github.repository }}
           path: model-artifact
 
+      - name: Find latest successful detector export run
+        id: detector_run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/export-detector-onnx.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')"
+          test -n "$RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
       - name: Download trained detector ONNX artifact
         uses: actions/download-artifact@v4
         with:
           name: lego-detector-onnx
-          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Export LEGO detector to ONNX' && github.event.workflow_run.id || '49291907651' }}
+          run-id: ${{ steps.detector_run.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           path: detector-artifact
