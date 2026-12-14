@@ -43,6 +43,9 @@ def main() -> None:
         "architecture": checkpoint.get("architecture", "mobilenet_v3_small"),
         "image_size": image_size,
         "classes": classes,
+        "confidence_threshold": float(checkpoint.get("confidence_threshold", 0.0)),
+        "validation_selective_precision": checkpoint.get("validation_selective_precision"),
+        "validation_selective_coverage": checkpoint.get("validation_selective_coverage"),
         "class_to_idx": checkpoint["class_to_idx"],
         "normalization": {
             "mean": [0.485, 0.456, 0.406],
