@@ -26,5 +26,7 @@ jobs:
           cache-dependency-path: package.json
       - name: Install dependencies and ONNX Runtime assets
         run: npm install
+      - name: Check service worker and ONNX smoke test syntax
+        run: node --check public/sw.js && node --check scripts/smoke-test-onnx.mjs
       - name: Type-check and build the PWA
         run: npm run build
