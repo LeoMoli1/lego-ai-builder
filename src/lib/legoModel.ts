@@ -219,7 +219,8 @@ export async function detectPieceRegions(imageBlob: Blob): Promise<{
     canvas.height = imageSize
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('Canvas non disponibile per il rilevatore AI.')
-    context.fillStyle = '#000000'
+    // Match torchvision's normalized-zero padding: RGB ImageNet mean becomes zero after model normalization.
+    context.fillStyle = 'rgb(124, 116, 104)'
     context.fillRect(0, 0, imageSize, imageSize)
     context.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight, offsetX, offsetY, resizedWidth, resizedHeight)
 
