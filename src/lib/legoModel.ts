@@ -22,7 +22,8 @@ let sessionPromise: Promise<{ session: ort.InferenceSession; metadata: ModelMeta
 let detectorSessionPromise: Promise<{ session: ort.InferenceSession; metadata: DetectorMetadata }> | null = null
 
 function configureRuntime() {
-  configureRuntime()
+  ort.env.wasm.wasmPaths = new URL(`${import.meta.env.BASE_URL}ort/`, window.location.href).toString()
+  ort.env.wasm.numThreads = 1
 }
 
 function modelBase() {
@@ -43,8 +44,7 @@ async function loadModel() {
     throw new Error('Metadati del modello non validi.')
   }
   const bytes = await modelResponse.arrayBuffer()
-  ort.env.wasm.wasmPaths = new URL(`${import.meta.env.BASE_URL}ort/`, window.location.href).toString()
-  ort.env.wasm.numThreads = 1
+  configureRuntime()
   const session = await ort.InferenceSession.create(bytes, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
