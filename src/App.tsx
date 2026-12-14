@@ -89,12 +89,20 @@ export default function App() {
     try {
       const response = await fetch(photo)
       const blob = await response.blob()
-      const detectedByModel = await detectPieceRegions(blob).catch(() => [])
-      const found = detectedByModel.length ? detectedByModel : await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
+      let detectorError = ''
+      let detectedByModel: Awaited<ReturnType<typeof detectPieceRegions>> = []
+      try { detectedByModel = await detectPieceRegions(blob) }
+      catch (error) { detectorError = error instanceof Error ? error.message : String(error) }
       const usedDetector = detectedByModel.length > 0
+      // The color-threshold fallback can mistake shadows, labels and table objects for bricks.
+      // Keep it visibly marked as heuristic and preserve the detector error for diagnosis.
+      const found = usedDetector ? detectedByModel : await detectForegroundRegions(blob, contrastThreshold, minRegionSize)
       const hints = await analyzeRegionHints(blob, found)
       // Limit the first on-device pass to the 12 largest candidate regions to keep iPhone memory use predictable.
-      const modelPredictions = await classifyRegions(blob, found.slice(0, 12)).catch(() => [])
+      let classifierError = ''
+      let modelPredictions: Awaited<ReturnType<typeof classifyRegions>> = []
+      try { modelPredictions = await classifyRegions(blob, found.slice(0, 12)) }
+      catch (error) { classifierError = error instanceof Error ? error.message : String(error) }
       const modelCount = modelPredictions.filter(Boolean).length
       const reviewed: SavedRegionAnnotation[] = found.map((region, index) => ({
         ...region,
@@ -112,7 +120,7 @@ export default function App() {
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
-      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${usedDetector ? 'Il rilevatore AI ha individuato i pezzi.' : 'È stata usata la segmentazione locale di riserva.'} ${modelCount ? `Il classificatore AI ha prodotto ${modelCount} suggerimenti da verificare.` : 'Il classificatore AI non è disponibile.'} Nessuna previsione va considerata certa senza verifica.` : 'Nessuna area distinta rilevata. Prova con uno sfondo uniforme e pezzi ben separati.')
+      setNotice(found.length ? `Analisi preliminare: ${found.length} aree candidate. ${usedDetector ? 'Rilevatore AI attivo.' : `Rilevatore AI non operativo: ${detectorError || 'nessun riquadro restituito'}. È stata usata la segmentazione euristica, che può includere oggetti estranei.`} ${modelCount ? `Classificatore AI: ${modelCount} suggerimenti da verificare.` : `Classificatore AI non operativo: ${classifierError || 'nessuna predizione restituita'}.`} Non aggiungere all’inventario aree che non siano singoli mattoncini.` : `Nessuna area distinta rilevata. ${detectorError ? `Errore rilevatore: ${detectorError}.` : ''} Prova con uno sfondo uniforme e pezzi ben separati.`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Analisi dell’immagine non riuscita.')
     } finally { setAnalysisBusy(false) }
