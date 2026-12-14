@@ -170,8 +170,13 @@ export default function App() {
     const region = { id, ...box, area: Math.round(box.width / 100 * (photoDimensions?.width ?? 320) * box.height / 100 * (photoDimensions?.height ?? 320)) }
     try {
       const response = await fetch(photo)
-      const hints = await analyzeRegionHints(await response.blob(), [region])
+      const blob = await response.blob()
+      const hints = await analyzeRegionHints(blob, [region])
       const hint = hints[0]
+      let prediction: Awaited<ReturnType<typeof classifyRegions>>[number] = null
+      let classifierMessage = ''
+      try { prediction = (await classifyRegions(blob, [region]))[0] ?? null }
+      catch (error) { classifierMessage = error instanceof Error ? error.message : String(error) }
       const annotated: SavedRegionAnnotation = {
         ...region, accepted: true,
         catalogId: hint?.suggestedCatalogId ?? PART_CATALOG[0].id,
@@ -180,9 +185,13 @@ export default function App() {
         suggestedColor: hint?.suggestedColor ?? 'Altro',
         colorConfidence: hint?.colorConfidence ?? 0,
         shapeConfidence: hint?.shapeConfidence ?? 0,
+        modelLabel: prediction?.label,
+        modelConfidence: prediction?.confidence,
+        modelAlternatives: prediction?.alternatives,
+        modelPartInfo: prediction?.partInfo,
       }
       commitRegions([...regions, annotated])
-      setNotice(`Aggiunto manualmente il riquadro ${id}. Controlla tipo e colore suggeriti.`)
+      setNotice(`Riquadro manuale ${id} aggiunto. ${prediction ? `Classificatore: ${prediction.label} (${prediction.confidence}%).` : `Classificatore non disponibile: ${classifierMessage || 'nessuna predizione'}.`}`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Non è stato possibile analizzare il riquadro manuale.')
     }
