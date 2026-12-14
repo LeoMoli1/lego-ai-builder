@@ -30,4 +30,33 @@ console.log(JSON.stringify({
   output_values: output.data.length,
   input_shape: [1, 3, size, size],
 }))
-await session.release()
+
+const detectorModelPath = resolve('public/models/lego-detector.onnx')
+const detectorMetadataPath = resolve('public/models/lego-detector.json')
+const detectorBytes = new Uint8Array(await readFile(detectorModelPath))
+const detectorMetadata = JSON.parse(await readFile(detectorMetadataPath, 'utf8'))
+const detectorSession = await ort.InferenceSession.create(detectorBytes, {
+  executionProviders: ['wasm'],
+  graphOptimizationLevel: 'all',
+})
+const detectorSize = detectorMetadata.input_shape?.[2] ?? 640
+const detectorInput = new ort.Tensor(
+  'float32',
+  new Float32Array(3 * detectorSize * detectorSize),
+  [1, 3, detectorSize, detectorSize],
+)
+const detectorResult = await detectorSession.run({ [detectorSession.inputNames[0]]: detectorInput })
+const boxes = detectorResult.boxes
+const scores = detectorResult.scores
+const labels = detectorResult.labels
+if (!boxes || !scores || !labels || boxes.dims.length !== 2 || boxes.dims[1] !== 4 ||
+    scores.data.length !== labels.data.length || boxes.dims[0] !== scores.data.length) {
+  throw new Error('ONNX Runtime WASM detector smoke test returned inconsistent outputs.')
+}
+console.log(JSON.stringify({
+  detector_status: 'passed',
+  execution_provider: 'wasm',
+  detector_input_shape: [1, 3, detectorSize, detectorSize],
+  detector_outputs: { boxes: boxes.dims, scores: scores.dims, labels: labels.dims },
+}))
+await detectorSession.release()
