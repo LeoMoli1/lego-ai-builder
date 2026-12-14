@@ -56,7 +56,7 @@ jobs:
           python ml/train_detector.py \
             --data data/lego-multi-piece-detector \
             --output ml/runs/lego-multi-piece-detector \
-            --epochs 5 \
+            --epochs 8 \
             --batch-size 2 \
             --pretrained \
             --freeze-backbone-epochs 1 \
