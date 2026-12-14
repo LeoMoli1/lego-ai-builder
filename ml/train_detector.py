@@ -11,7 +11,7 @@ import random
 from pathlib import Path
 
 import torch
-from PIL import Image
+from PIL import Image, ImageEnhance
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models, transforms
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
@@ -33,7 +33,6 @@ class YoloDetectionDataset(Dataset):
         with Image.open(path) as source:
             image = source.convert("RGB")
             width, height = image.size
-            tensor = self.to_tensor(image)
         label_path = self.labels / f"{path.stem}.txt"
         boxes = []
         if label_path.exists():
@@ -48,6 +47,18 @@ class YoloDetectionDataset(Dataset):
                 y2 = min(float(height), (cy + bh / 2) * height)
                 if x2 > x1 and y2 > y1:
                     boxes.append([x1, y1, x2, y2])
+
+        # Camera-domain augmentation: vary lighting and color, and mirror scenes
+        # while keeping every box aligned with its LEGO object.
+        if split == "train":
+            if random.random() < 0.5:
+                image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                boxes = [[width - x2, y1, width - x1, y2] for x1, y1, x2, y2 in boxes]
+            if random.random() < 0.8:
+                image = ImageEnhance.Brightness(image).enhance(random.uniform(0.75, 1.25))
+                image = ImageEnhance.Contrast(image).enhance(random.uniform(0.8, 1.2))
+                image = ImageEnhance.Color(image).enhance(random.uniform(0.8, 1.2))
+        tensor = self.to_tensor(image)
         box_tensor = torch.tensor(boxes, dtype=torch.float32).reshape(-1, 4)
         target = {
             "boxes": box_tensor,
@@ -212,13 +223,27 @@ def main():
 
     checkpoint = torch.load(args.output / "best.pt", map_location=device, weights_only=False)
     model.load_state_dict(checkpoint["state_dict"])
-    test_metrics = evaluate(model, test_loader, device, args.score_threshold, args.iou_threshold)
+
+    # Select the operating confidence threshold on validation only; keep test data untouched.
+    threshold_results = []
+    for threshold in (0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90):
+        metrics = evaluate(model, val_loader, device, threshold, args.iou_threshold)
+        threshold_results.append({"threshold": threshold, **metrics})
+    selected = max(
+        threshold_results,
+        key=lambda item: (item["f1"], item["precision"], item["recall"]),
+    )
+    checkpoint["score_threshold"] = selected["threshold"]
+    torch.save(checkpoint, args.output / "best.pt")
+    test_metrics = evaluate(model, test_loader, device, selected["threshold"], args.iou_threshold)
     report = {
         "test": test_metrics,
         "test_images": len(test_ds),
+        "selected_score_threshold": selected["threshold"],
+        "validation_threshold_sweep": threshold_results,
         "architecture": checkpoint["architecture"],
         "pretrained_coco_initialization": checkpoint["pretrained_coco_initialization"],
-        "warning": "These metrics are valid only for a clean, independent test set. This is a one-class detector, not part-ID recognition. Precision/recall/F1 at fixed score and IoU thresholds are not COCO mAP.",
+        "warning": "Threshold selected on validation data only. Test metrics are valid only for a clean, independent test set. This is a one-class detector, not part-ID recognition. Precision/recall/F1 at fixed IoU are not COCO mAP.",
     }
     (args.output / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
