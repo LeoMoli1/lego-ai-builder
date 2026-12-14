@@ -1,5 +1,9 @@
 name: Export LEGO detector to ONNX
 on:
+  workflow_run:
+    workflows: ["Train LEGO multi-piece detector"]
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -12,6 +16,7 @@ permissions:
 
 jobs:
   export:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -26,11 +31,24 @@ jobs:
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           python -m pip install pillow numpy onnx onnxruntime
 
+      - name: Select successful detector training run
+        id: training
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            RUN_ID="${{ github.event.workflow_run.id }}"
+          else
+            RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-multi-piece-detector.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')"
+          fi
+          test -n "$RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
       - name: Download trained detector checkpoint
         uses: actions/download-artifact@v4
         with:
           name: lego-multi-piece-detector
-          run-id: 49152803921
+          run-id: ${{ steps.training.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           path: detector-artifact
