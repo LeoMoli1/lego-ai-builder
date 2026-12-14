@@ -95,6 +95,7 @@ export default function App() {
       // it labels shadows, labels and unrelated table objects as candidate bricks.
       if (!detectedByModel.length) {
         setRegions([])
+        if (currentScanId) await saveAnnotations(currentScanId, [])
         setManualMode(true)
         setNotice(detectorError
           ? `Rilevatore AI non disponibile: ${detectorError}. Non mostro falsi riquadri. Puoi delimitare manualmente i pezzi mentre correggiamo il rilevatore.`
