@@ -7,7 +7,7 @@ import { analyzeRegionHints } from './lib/regionAnalysis'
 import { classifyRegions, detectPieceRegions } from './lib/legoModel'
 
 type Tab = 'home' | 'scanner' | 'inventory' | 'builds' | 'library'
-type Part = { id: string; catalogId?: string; name: string; color: string; quantity: number }
+type Part = { id: string; catalogId?: string; partCode?: string; name: string; color: string; quantity: number }
 const KEY = 'lego-ai-builder-inventory-v1'
 const starter: Part[] = []
 const nav: { id: Tab; label: string; icon: string }[] = [
@@ -87,6 +87,7 @@ export default function App() {
         shapeConfidence: hints[index]?.shapeConfidence ?? 0,
         modelLabel: index < 12 ? modelPredictions[index]?.label : undefined,
         modelConfidence: index < 12 ? modelPredictions[index]?.confidence : undefined,
+        modelAlternatives: index < 12 ? modelPredictions[index]?.alternatives : undefined,
       }))
       setRegions(reviewed)
       if (currentScanId) await saveAnnotations(currentScanId, reviewed)
@@ -165,22 +166,23 @@ export default function App() {
   function addSelectedRegionsToInventory() {
     const selected = regions.filter(region => region.accepted)
     if (!selected.length) return
-    const grouped = new Map<string, { catalogId: string; color: string; quantity: number }>()
+    const grouped = new Map<string, { catalogId: string; partCode?: string; color: string; quantity: number }>()
     for (const region of selected) {
-      const key = region.catalogId + '|' + region.color
+      const partCode = region.modelPartCode
+      const key = region.catalogId + '|' + (partCode ?? '') + '|' + region.color
       const current = grouped.get(key)
-      grouped.set(key, { catalogId: region.catalogId, color: region.color, quantity: (current?.quantity ?? 0) + 1 })
+      grouped.set(key, { catalogId: region.catalogId, partCode, color: region.color, quantity: (current?.quantity ?? 0) + 1 })
     }
     setParts(prev => {
       const next = [...prev]
       for (const item of grouped.values()) {
         const catalogPart = PART_CATALOG.find(part => part.id === item.catalogId) ?? PART_CATALOG[0]
-        const existing = next.find(part => part.catalogId === item.catalogId && part.color === item.color)
+        const existing = next.find(part => part.catalogId === item.catalogId && part.partCode === item.partCode && part.color === item.color)
         if (existing) {
           const index = next.findIndex(part => part.id === existing.id)
           next[index] = { ...existing, quantity: existing.quantity + item.quantity }
         } else {
-          next.push({ id: crypto.randomUUID(), catalogId: item.catalogId, name: catalogPart.name, color: item.color, quantity: item.quantity })
+          next.push({ id: crypto.randomUUID(), catalogId: item.catalogId, partCode: item.partCode, name: catalogPart.name, color: item.color, quantity: item.quantity })
         }
       }
       return next
@@ -196,7 +198,7 @@ export default function App() {
       note: 'Le aree selezionate sono regioni fotografiche candidate, non pezzi LEGO identificati.',
       totalCandidates: regions.length,
       selectedCount: selected.length,
-      regions: selected.map(({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence }) => ({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence })),
+      regions: selected.map(({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence, modelLabel, modelConfidence, modelAlternatives, modelPartCode }) => ({ id, left, top, width, height, area, catalogId, color, suggestedCatalogId, suggestedColor, colorConfidence, shapeConfidence, modelLabel, modelConfidence, modelAlternatives, modelPartCode })),
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -315,7 +317,7 @@ export default function App() {
     setParts(prev => prev.map(p => p.id === id ? { ...p, quantity: Math.max(0, p.quantity + delta) } : p).filter(p => p.quantity > 0))
   }
   function removePart(id: string) { setParts(prev => prev.filter(p => p.id !== id)) }
-  const visibleParts = parts.filter(p => (p.name + ' ' + p.color).toLowerCase().includes(inventorySearch.toLowerCase()))
+  const visibleParts = parts.filter(p => (p.name + ' ' + p.color + ' ' + (p.partCode ?? '')).toLowerCase().includes(inventorySearch.toLowerCase()))
   function exportInventory() {
     const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), parts }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'lego-ai-builder-inventario.json'; a.click(); URL.revokeObjectURL(url)
@@ -344,7 +346,7 @@ export default function App() {
             <label className="region-check"><input type="checkbox" checked={region.accepted} onChange={() => toggleRegion(region.id)}/><span><b>Area {region.id}</b><small>{Math.round(region.width)}% × {Math.round(region.height)}%</small></span></label>
             <label className="region-field">Tipo<select value={region.catalogId} onChange={e => updateRegion(region.id, { catalogId: e.target.value })}>{PART_CATALOG.map(part => <option key={part.id} value={part.id}>{part.name}</option>)}</select></label>
             <label className="region-field">Colore<select value={region.color} onChange={e => updateRegion(region.id, { color: e.target.value })}>{['Rosso','Blu','Giallo','Verde','Nero','Bianco','Grigio','Marrone','Arancione','Altro'].map(color => <option key={color}>{color}</option>)}</select></label>
-            <small className="region-hint">Suggerimenti locali: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>{region.modelLabel && <small className="region-hint">Classificatore AI: {region.modelLabel} ({region.modelConfidence}%). Verifica il risultato.</small>}
+            <small className="region-hint">Suggerimenti locali: {PART_CATALOG.find(part => part.id === region.suggestedCatalogId)?.name ?? 'Forma non definita'} (silhouette {region.shapeConfidence}%) · {region.suggestedColor} (colore {region.colorConfidence}%)</small>{region.modelLabel && <div className="region-hint"><b>Codice candidato AI: {region.modelLabel}</b> ({region.modelConfidence}%). È un identificativo del dataset, non una conferma ufficiale del catalogo. <button type="button" className="secondary" onClick={() => updateRegion(region.id, { modelPartCode: region.modelLabel })}>Usa questo codice</button>{region.modelPartCode && <small>Codice salvato: {region.modelPartCode}</small>}{region.modelAlternatives?.length ? <small>Alternative: {region.modelAlternatives.map(item => `${item.label} (${item.confidence}%)`).join(' · ')}</small> : null}</div>}
           </div>)}</div>
           <button className="primary full" onClick={addSelectedRegionsToInventory} disabled={!regions.some(region => region.accepted)}>Aggiungi aree selezionate all’inventario</button><button className="secondary full" onClick={() => void exportTrainingDataset()} disabled={datasetBusy || !regions.some(region => region.accepted)}>{datasetBusy ? "Preparazione dataset…" : "Esporta dataset per addestramento ZIP ↓"}</button>
           <button onClick={() => commitRegions([])}>Nascondi riquadri</button>
@@ -363,7 +365,7 @@ export default function App() {
         <div className="section-head"><h2>Pezzi registrati</h2><span className="muted">{parts.length} voci</span></div>
         <input className="inventory-search" aria-label="Cerca nell’inventario" placeholder="Cerca per tipo o colore…" value={inventorySearch} onChange={e => setInventorySearch(e.target.value)}/>
         {parts.length > 0 && <button className="export-button" onClick={exportInventory}>Esporta inventario JSON ↓</button>}
-        <div className="part-list">{visibleParts.map(p => <div className="part-row" key={p.id}><div className={`swatch ${p.color.toLowerCase()}`}/><div className="part-info"><b>{p.name}</b><small>{p.color}</small></div><div className="quantity-control"><button aria-label={`Diminuisci ${p.name}`} onClick={() => changeQuantity(p.id, -1)}>−</button><strong>{p.quantity}</strong><button aria-label={`Aumenta ${p.name}`} onClick={() => changeQuantity(p.id, 1)}>+</button></div><button className="remove" aria-label={`Rimuovi ${p.name}`} onClick={() => removePart(p.id)}>×</button></div>)}</div>
+        <div className="part-list">{visibleParts.map(p => <div className="part-row" key={p.id}><div className={`swatch ${p.color.toLowerCase()}`}/><div className="part-info"><b>{p.name}</b><small>{p.color}{p.partCode ? ` · Codice AI: ${p.partCode}` : ''}</small></div><div className="quantity-control"><button aria-label={`Diminuisci ${p.name}`} onClick={() => changeQuantity(p.id, -1)}>−</button><strong>{p.quantity}</strong><button aria-label={`Aumenta ${p.name}`} onClick={() => changeQuantity(p.id, 1)}>+</button></div><button className="remove" aria-label={`Rimuovi ${p.name}`} onClick={() => removePart(p.id)}>×</button></div>)}</div>
         {visibleParts.length === 0 && <div className="empty">{parts.length === 0 ? 'Inventario vuoto. Aggiungi la prima tipologia qui sopra.' : 'Nessun pezzo corrisponde alla ricerca.'}</div>}
       </section>}
       {tab === 'builds' && <section className="page"><div className="eyebrow">MOTORE DI COSTRUZIONE</div><h1>Che cosa <span>creiamo?</span></h1><p className="lead">Qui definiremo le preferenze per le future proposte del generatore geometrico.</p>
