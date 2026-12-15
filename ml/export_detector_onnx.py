@@ -58,7 +58,26 @@ def main() -> None:
 
     detector, checkpoint = build_detector(args.checkpoint)
     wrapper = DetectorWrapper(detector).eval()
-    dummy = torch.rand(1, 3, args.image_size, args.image_size)
+    sample_paths = []
+    if args.validation_samples and args.validation_samples.exists():
+
+    def prepare_sample(path: Path) -> torch.Tensor:
+        with Image.open(path) as source:
+            image = source.convert("RGB")
+        scale = min(args.image_size / image.width, args.image_size / image.height)
+        resized = image.resize((
+            max(1, round(image.width * scale)),
+            max(1, round(image.height * scale)),
+        ), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGB", (args.image_size, args.image_size), (124, 116, 104))
+        offset = ((args.image_size - resized.width) // 2, (args.image_size - resized.height) // 2)
+        canvas.paste(resized, offset)
+        return to_tensor(canvas).unsqueeze(0)
+
+    # Torchvision Faster R-CNN's legacy ONNX exporter requires fixed input and
+    # output shapes. Use a held-out real photo as the tracing example, and do
+    # not mark post-NMS detection counts as dynamic axes.
+    dummy = prepare_sample(sample_paths[0]) if sample_paths else torch.rand(1, 3, args.image_size, args.image_size)
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     torch.onnx.export(
@@ -67,11 +86,6 @@ def main() -> None:
         str(args.output),
         input_names=["image"],
         output_names=["boxes", "scores", "labels"],
-        dynamic_axes={
-            "boxes": {0: "num_detections"},
-            "scores": {0: "num_detections"},
-            "labels": {0: "num_detections"},
-        },
         opset_version=args.opset,
         do_constant_folding=True,
         dynamo=False,
@@ -92,17 +106,7 @@ def main() -> None:
         max_box_error = 0.0
         max_score_error = 0.0
         for sample_path in sample_paths:
-            with Image.open(sample_path) as source:
-                image = source.convert("RGB")
-            scale = min(args.image_size / image.width, args.image_size / image.height)
-            resized = image.resize((
-                max(1, round(image.width * scale)),
-                max(1, round(image.height * scale)),
-            ), Image.Resampling.BILINEAR)
-            canvas = Image.new("RGB", (args.image_size, args.image_size), (124, 116, 104))
-            offset = ((args.image_size - resized.width) // 2, (args.image_size - resized.height) // 2)
-            canvas.paste(resized, offset)
-            sample = to_tensor(canvas).unsqueeze(0).numpy()
+            sample = prepare_sample(sample_path).numpy()
             torch_boxes, torch_scores, _ = wrapper(torch.from_numpy(sample))
             onnx_boxes, onnx_scores, _ = session.run(None, {"image": sample})
             if torch_boxes.shape != onnx_boxes.shape or torch_scores.shape != onnx_scores.shape:
