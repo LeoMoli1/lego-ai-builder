@@ -60,6 +60,12 @@ def main() -> None:
     wrapper = DetectorWrapper(detector).eval()
     sample_paths = []
     if args.validation_samples and args.validation_samples.exists():
+        sample_paths = sorted(
+            path for path in args.validation_samples.rglob("*")
+            if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+        )[:12]
+        if not sample_paths:
+            raise RuntimeError("Validation-samples folder exists but contains no real photos")
 
     def prepare_sample(path: Path) -> torch.Tensor:
         with Image.open(path) as source:
