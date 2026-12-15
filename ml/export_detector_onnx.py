@@ -43,6 +43,11 @@ def build_detector(checkpoint_path: Path) -> tuple[nn.Module, dict]:
     in_features = detector.roi_heads.box_predictor.cls_score.in_features
     detector.roi_heads.box_predictor = FastRCNNPredictor(in_features, 2)
     detector.load_state_dict(checkpoint["state_dict"])
+    # Keep browser inference bounded: Faster R-CNN's default 1,000 proposals
+    # per stage are unnecessarily expensive for a single-image mobile scanner.
+    detector.rpn._pre_nms_top_n["testing"] = 300
+    detector.rpn._post_nms_top_n["testing"] = 100
+    detector.roi_heads.detections_per_img = 50
     detector.eval()
     return detector, checkpoint
 
@@ -143,7 +148,9 @@ def main() -> None:
         "outputs": {"boxes": "xyxy input-pixel coordinates", "scores": "confidence", "labels": "1=lego_piece"},
         "score_threshold": checkpoint.get("score_threshold", 0.5),
         "iou_threshold": checkpoint.get("iou_threshold", 0.5),
-        "max_detections": 100,
+        "max_detections": 50,
+        "rpn_pre_nms_top_n": 300,
+        "rpn_post_nms_top_n": 100,
         "export_smoke_test": {
             "onnx_valid": True,
             "runtime": "onnxruntime CPU",
