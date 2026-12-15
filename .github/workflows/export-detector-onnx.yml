@@ -1,3 +1,4 @@
+# Re-export after mobile inference tuning changes in the detector exporter.
 name: Export LEGO detector to ONNX
 on:
   workflow_run:
