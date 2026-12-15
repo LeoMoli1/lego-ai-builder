@@ -48,7 +48,24 @@ const detectorInput = new ort.Tensor(
   new Float32Array(3 * detectorSize * detectorSize),
   [1, 3, detectorSize, detectorSize],
 )
-const detectorResult = await detectorSession.run({ [detectorSession.inputNames[0]]: detectorInput })
+console.log(JSON.stringify({
+  detector_session: "created",
+  detector_inputs: detectorSession.inputNames.map(name => ({
+    name,
+    dims: detectorSession.inputMetadata[name]?.dimensions,
+  })),
+  detector_outputs: detectorSession.outputNames.map(name => ({
+    name,
+    dims: detectorSession.outputMetadata[name]?.dimensions,
+  })),
+}))
+let detectorResult
+try {
+  detectorResult = await detectorSession.run({ [detectorSession.inputNames[0]]: detectorInput })
+} catch (error) {
+  const detail = error instanceof Error ? error.stack ?? error.message : String(error)
+  throw new Error(`ONNX Runtime WASM detector inference failed: ${detail}`)
+}
 const boxes = detectorResult.boxes
 const scores = detectorResult.scores
 const labels = detectorResult.labels
